@@ -1240,3 +1240,209 @@ test("unified system DB schema persists smass/sphoton/integrations/MCP configs w
   // Clean up
   await client.request("/api/admin/domain-models-delete?domain=wealth", { modelId: "wealth.sys_db_model" });
 });
+
+test("UX -> Data Model -> Tools lineage distinguishes SELECT vs UPDATE, feeds Dynamic UI LLM mutability context, and runs tool-driven Approval Loop", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Unified UX -> Data Model -> Tools lineage across all domains & integrations
+  const lineage = await client.request<{
+    approverResolverToolRef: string;
+    summary: {
+      totalModels: number;
+      totalSelectTools: number;
+      totalUpdateTools: number;
+      readOnlyFields: number;
+      updatableFields: number;
+      approvalGatedTools: number;
+    };
+    entries: Array<{
+      domainId: string;
+      modelId: string;
+      uxSurfaces: Array<{ name: string }>;
+      fields: Array<{ key: string; access: "read_only" | "updatable"; updateToolRef?: string; requiresApproval: boolean }>;
+      selectTools: Array<{ toolRef: string; operation: string }>;
+      updateTools: Array<{ toolRef: string; operation: string; requiresApproval: boolean; approvalResolverToolRef?: string }>;
+    }>;
+    llmManifest: {
+      approverResolverToolRef: string;
+      promptBlock: string;
+      entities: Array<{ modelId: string; readOnlyFields: unknown[]; updatableFields: unknown[] }>;
+    };
+  }>("/api/admin/capability-lineage");
+
+  assert.equal(lineage.approverResolverToolRef, "approval.resolver.resolve@1.0.0");
+  assert.ok(lineage.summary.totalModels >= 5);
+  assert.ok(lineage.summary.totalSelectTools >= 5);
+  assert.ok(lineage.summary.totalUpdateTools >= 5);
+  assert.ok(lineage.summary.readOnlyFields > 0);
+  assert.ok(lineage.summary.updatableFields > 0);
+  assert.ok(lineage.summary.approvalGatedTools >= 4);
+
+  const dealEntry = lineage.entries.find((e) => e.modelId === "sales.deal");
+  assert.ok(dealEntry);
+  assert.ok(dealEntry.selectTools.every((s) => s.operation === "select"));
+  assert.ok(dealEntry.updateTools.some((u) => u.toolRef === "sales.deal.update@1.0.0" && u.operation === "update" && u.requiresApproval));
+  assert.ok(dealEntry.fields.some((f) => f.key === "discountPct" && f.access === "updatable" && f.requiresApproval));
+  assert.ok(dealEntry.fields.some((f) => f.access === "read_only"));
+
+  // 2. Dynamic UI LLM capability context includes READ_ONLY vs UPDATABLE + approval.resolver.resolve@1.0.0
+  assert.ok(lineage.llmManifest.promptBlock.includes("READ_ONLY Fields:"));
+  assert.ok(lineage.llmManifest.promptBlock.includes("UPDATABLE Fields:"));
+  assert.ok(lineage.llmManifest.promptBlock.includes("approval.resolver.resolve@1.0.0"));
+
+  const generatedUi = await client.request<{
+    design: { name: string };
+    llmCapabilityContext?: { approverResolverToolRef: string; promptBlock: string };
+  }>("/api/admin/ui-layout-generate?domain=wealth", {
+    prompt: "Create a wealth portfolio and goal progress summary card with funding action",
+  });
+  assert.ok(generatedUi.design.name.length > 0);
+  assert.equal(generatedUi.llmCapabilityContext?.approverResolverToolRef, "approval.resolver.resolve@1.0.0");
+  assert.ok(generatedUi.llmCapabilityContext?.promptBlock.includes("UPDATABLE"));
+
+  // 3. Approver Resolver Tool call with context + metadata (mockable)
+  const lowRisk = await client.request<{
+    resolverToolRef: string;
+    requiresApproval: boolean;
+    approver: { role: string };
+  }>("/api/admin/approval-resolver-test", {
+    domainId: "sales_revops",
+    toolRef: "sales.deal.update@1.0.0",
+    entityId: "sales.deal",
+    recordId: "DEAL-904",
+    action: "add_note",
+    payload: { discountPct: 10, note: "Standard discount within AE limit" },
+    metadata: { channel: "web_chat" },
+  });
+  assert.equal(lowRisk.resolverToolRef, "approval.resolver.resolve@1.0.0");
+  assert.equal(lowRisk.requiresApproval, false);
+
+  const highRisk = await client.request<{
+    requiresApproval: boolean;
+    riskLevel: string;
+    approver: { name: string; role: string };
+    policyRef: string;
+  }>("/api/admin/approval-resolver-test", {
+    domainId: "sales_revops",
+    toolRef: "sales.deal.update@1.0.0",
+    entityId: "sales.deal",
+    recordId: "DEAL-904",
+    action: "approve_discount",
+    payload: { discountPct: 24, note: "Enterprise multi-year deal" },
+    metadata: { channel: "dynamic_ui_chat", customerTier: "enterprise" },
+  });
+  assert.equal(highRisk.requiresApproval, true);
+  assert.equal(highRisk.approver.name, "Priya Nair");
+  assert.equal(highRisk.approver.role, "VP Deal Desk");
+
+  const mockedOverride = await client.request<{
+    requiresApproval: boolean;
+    approver: { name: string; role: string };
+  }>("/api/admin/approval-resolver-test", {
+    domainId: "wealth",
+    toolRef: "customer.profile.update@1.0.0",
+    entityId: "wealth.balances",
+    recordId: "cust_alice",
+    action: "update",
+    payload: { preferredChannel: "sms" },
+    metadata: { mockApproverName: "Custom Regional Approver", mockApproverRole: "Branch Manager" },
+  });
+  assert.equal(mockedOverride.requiresApproval, true);
+  assert.equal(mockedOverride.approver.name, "Custom Regional Approver");
+  assert.equal(mockedOverride.approver.role, "Branch Manager");
+
+  // 4. Full Approval Loop: direct execution for low-risk, pause -> approve & execute for high-risk, deny without mutation
+  const directUpdate = await client.request<{
+    status: string;
+    executionResult?: { sfieldRunId: string; summary: string };
+  }>("/api/admin/capability-update", {
+    domainId: "sales_revops",
+    toolRef: "sales.deal.update@1.0.0",
+    entityId: "sales.deal",
+    recordId: "DEAL-904",
+    action: "add_note",
+    payload: { discountPct: 8, note: "Auto-approved note" },
+    metadata: { channel: "lineage_test" },
+  });
+  assert.equal(directUpdate.status, "executed");
+  assert.ok(directUpdate.executionResult?.sfieldRunId.startsWith("run_upd_"));
+
+  const gatedUpdate = await client.request<{
+    status: string;
+    resolverTrace: { approver: { name: string; role: string } };
+    approval: { id: string; status: string; resolvedApprover?: { name: string } };
+  }>(
+    "/api/admin/capability-update",
+    {
+      domainId: "sales_revops",
+      toolRef: "sales.deal.update@1.0.0",
+      entityId: "sales.deal",
+      recordId: "DEAL-904",
+      action: "approve_discount",
+      payload: { discountPct: 22, note: "Needs Deal Desk VP sign-off" },
+      metadata: { channel: "dynamic_ui_chat", reason: "Strategic enterprise renewal" },
+    },
+    202,
+  );
+  assert.equal(gatedUpdate.status, "pending_approval");
+  assert.equal(gatedUpdate.approval.status, "pending");
+  assert.equal(gatedUpdate.approval.resolvedApprover?.name, "Priya Nair");
+
+  const approved = await client.request<{
+    ok: true;
+    approval: { id: string; status: string; decidedBy?: string; executionResult?: { sfieldRunId: string; summary: string } };
+  }>("/api/admin/capability-approval-decide", {
+    approvalId: gatedUpdate.approval.id,
+    decision: "approve",
+    actor: "Priya Nair",
+    comment: "Approved for 3-year term",
+  });
+  assert.equal(approved.ok, true);
+  assert.equal(approved.approval.status, "executed");
+  assert.equal(approved.approval.decidedBy, "Priya Nair");
+  assert.ok(approved.approval.executionResult?.sfieldRunId.startsWith("run_upd_"));
+
+  // Stage a second gated update (Wealth transfer) and Deny it
+  const gatedWealth = await client.request<{
+    status: string;
+    approval: { id: string; resolvedApprover?: { name: string } };
+  }>(
+    "/api/admin/capability-update",
+    {
+      domainId: "wealth",
+      toolRef: "funding.transfer.execute@1.0.0",
+      entityId: "wealth.portfolio",
+      recordId: "cust_alice",
+      action: "funding_transfer",
+      payload: { amountCents: 1_500_000, fundingMethod: "ach_checking" },
+      metadata: { channel: "web_chat" },
+    },
+    202,
+  );
+  assert.equal(gatedWealth.approval.resolvedApprover?.name, "Elena Vance");
+
+  const denied = await client.request<{ ok: true; approval: { status: string; executionResult?: unknown } }>(
+    "/api/admin/capability-approval-decide",
+    {
+      approvalId: gatedWealth.approval.id,
+      decision: "deny",
+      actor: "Elena Vance",
+      comment: "Requires source-of-funds verification first",
+    },
+  );
+  assert.equal(denied.approval.status, "denied");
+  assert.equal(denied.approval.executionResult, undefined);
+
+  // 5. System Config Copilot chat surfaces both lineage and approval loop cards
+  const chatLineage = await client.request<{ cards: Array<{ kind: string }> }>("/api/admin/system-copilot", {
+    message: "Show UX to data model to tools lineage",
+  });
+  assert.equal(chatLineage.cards[0]?.kind, "capability_lineage");
+
+  const chatApprovals = await client.request<{ cards: Array<{ kind: string }> }>("/api/admin/system-copilot", {
+    message: "Show approval loop",
+  });
+  assert.equal(chatApprovals.cards[0]?.kind, "approval_loop");
+});

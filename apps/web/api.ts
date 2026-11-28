@@ -759,6 +759,19 @@ export const api = {
     request<{ importedCount: number; updatedKinds: string[]; entities: import("../../packages/contracts/system-config").SystemConfigEntity[] }>("/api/admin/system-config-import", bundle),
   systemCopilot: (message: string) =>
     request<import("../../packages/contracts/system-config").SystemCopilotResponse>("/api/admin/system-copilot", { message }),
+  capabilityLineage: (domainId?: DomainPackId) =>
+    request<import("../../packages/contracts/capability-lineage").CapabilityLineageResponse>(
+      `/api/admin/capability-lineage${domainId ? `?domain=${encodeURIComponent(domainId)}` : ""}`,
+    ),
+  testApprovalResolver: (context: import("../../packages/contracts/capability-lineage").ApprovalResolverContext) =>
+    request<import("../../packages/contracts/capability-lineage").ApprovalResolverResult>("/api/admin/approval-resolver-test", context),
+  executeCapabilityUpdate: (input: import("../../packages/contracts/capability-lineage").GovernedUpdateRequest) =>
+    request<
+      | { status: "executed"; resolverTrace: import("../../packages/contracts/capability-lineage").ApprovalResolverResult; executionResult: { sfieldRunId: string; summary: string; responsePreview: string } }
+      | { status: "pending_approval"; resolverTrace: import("../../packages/contracts/capability-lineage").ApprovalResolverResult; approval: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"][number] }
+    >("/api/admin/capability-update", input),
+  decideCapabilityApproval: (input: import("../../packages/contracts/capability-lineage").GovernedApprovalDecision) =>
+    request<{ ok: true; approval: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"][number] }>("/api/admin/capability-approval-decide", input),
   handoffs: () => request<import("../../packages/contracts/handoff").HandoffInboxView>("/api/admin/handoffs"),
   activeHandoff: (personaId: string) => request<{ ticket: import("../../packages/contracts/handoff").HandoffTicket | null }>(`/api/handoffs/active?personaId=${encodeURIComponent(personaId)}`),
   createHandoff: (input: import("../../packages/contracts/handoff").CreateHandoffInput) => request<{ ticket: import("../../packages/contracts/handoff").HandoffTicket }>("/api/handoffs", input),

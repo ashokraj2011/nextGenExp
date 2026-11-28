@@ -12,7 +12,19 @@ import demo from "../../../fixtures/host.json";
 import { capabilityIdSchema, capabilityRef, customerEventSchema, versionSchema } from "../../../packages/contracts/agentic";
 import { capabilityTools } from "../../../packages/capabilities";
 import { customer360ProfileInputSchema, type Customer360AdminRecord } from "../../../packages/contracts/customer-360";
+import {
+  approvalResolverContextSchema,
+  domainPackIdSchema,
+  governedApprovalDecisionSchema,
+  governedUpdateRequestSchema,
+} from "../../../packages/contracts/capability-lineage";
 import type { DomainPackId } from "../../../packages/contracts/domain-packs";
+import {
+  buildCapabilityLineageView,
+  decideGovernedApproval,
+  executeGovernedUpdate,
+  resolveApproverViaTool,
+} from "../capability-lineage";
 import {
   managedContentInputSchema,
   managedIntentInputSchema,
@@ -238,22 +250,42 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
   }
   const buildDomainLineage = (domainId: DomainPackId) => {
     const uiLayouts = store.publishedUiLayouts(domainId).map((layout) => ({
+      id: layout.id,
       name: layout.design.name || layout.id,
+      target: layout.design.targets[0] ? JSON.stringify(layout.design.targets[0]) : undefined,
       refs: [JSON.stringify(layout.design)],
     }));
     const lib = widgetLibraries[domainId];
     const owner = lib ? lib.authorKey(principalId, requireOperator()) : principalId;
     const widgets = (lib ? lib.list(owner, now()) : []).map((w) => ({
+      id: w.id,
       name: w.name || w.id,
       refs: [JSON.stringify(w)],
     }));
     const setup = store.toolSetup(domainId);
     const ccreRules = (setup.ccreRules ?? []).map((r) => ({
+      id: r.scenarioId,
       name: r.name || r.scenarioId,
       refs: [JSON.stringify(r)],
     }));
     return { uiLayouts, widgets, ccreRules };
   };
+
+  const getCapabilityLineage = (filterDomain?: DomainPackId) =>
+    buildCapabilityLineageView(
+      {
+        tenantId: systemConfig.tenantId,
+        sphotonCatalog,
+        integrationTasks,
+        approvalStore,
+        systemConfig,
+        opsStore,
+        salesStore,
+        writeAudit,
+        downstreamByDomain: buildDomainLineage,
+      },
+      filterDomain,
+    );
 
   if (id === "domain-models" && method === "GET") {
     const domainId = authoringDomain();
@@ -436,6 +468,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const validTargets = uiTargetOptions(registry, principalId).filter(({ target }) => layoutTargetDomain(target) === domainId);
     const customKeys = domainId === "wealth" ? [...new Set(profileStore.list().flatMap((p) => (p.customAttributes ?? []).map((a) => `custom.${a.key}`)))] : [];
     const bindingCatalog = sphotonCatalog.catalogForDomain(domainId);
+    const domainLineage = getCapabilityLineage(domainId);
     const generated = await generateBoundUiLayoutWithLlm({
       prompt,
       gateway,
@@ -444,9 +477,10 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       validTargets,
       customAttributeKeys: customKeys,
       bindingCatalog,
+      capabilityLineagePrompt: domainLineage.llmManifest.promptBlock,
     });
     validateUiDesign(generated.design, validTargets, false, domainId, bindingCatalog, sphotonCatalog.sfieldAdapter());
-    json(res, generated);
+    json(res, { ...generated, llmCapabilityContext: domainLineage.llmManifest });
     return true;
   }
   if (id === "widgets" && method === "GET") {
@@ -915,6 +949,41 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       throw new ApiError(400, "system_bundle_invalid", err instanceof Error ? err.message : "Could not import tenant config bundle.");
     }
   }
+  if (id === "capability-lineage" && method === "GET") {
+    const rawDomain = url.searchParams.get("domain");
+    const parsedDomain = rawDomain && rawDomain !== "all" ? domainPackIdSchema.safeParse(rawDomain) : undefined;
+    if (rawDomain && rawDomain !== "all" && !parsedDomain?.success) {
+      throw new ApiError(400, "invalid_domain", "Choose a valid domain (wealth, it_ops, sales_revops).");
+    }
+    json(res, getCapabilityLineage(parsedDomain?.success ? parsedDomain.data : undefined));
+    return true;
+  }
+  if (id === "approval-resolver-test" && method === "POST") {
+    const context = await body(req, approvalResolverContextSchema, 16 * 1024);
+    json(res, resolveApproverViaTool(context, { systemConfig }));
+    return true;
+  }
+  if (id === "capability-update" && method === "POST") {
+    const input = await body(req, governedUpdateRequestSchema, 16 * 1024);
+    const outcome = executeGovernedUpdate(
+      input,
+      { approvalStore, systemConfig, opsStore, salesStore, writeAudit },
+      requireOperator(),
+    );
+    json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
+    return true;
+  }
+  if (id === "capability-approval-decide" && method === "POST") {
+    const input = await body(req, governedApprovalDecisionSchema, 8 * 1024);
+    const outcome = decideGovernedApproval(
+      input,
+      { approvalStore, opsStore, salesStore, writeAudit },
+      requireOperator(),
+    );
+    if (!outcome.ok) throw new ApiError(outcome.status, outcome.code, outcome.message);
+    json(res, outcome);
+    return true;
+  }
   if (id === "system-copilot" && method === "POST") {
     const { message } = await body(req, systemCopilotRequestSchema, 16 * 1024);
     try {
@@ -926,6 +995,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
           integrationTasks,
           mcpExposure,
           operatorName: requireOperator(),
+          buildLineage: () => getCapabilityLineage(),
         }),
       );
       return true;

@@ -10,6 +10,7 @@ import type {
   SystemCopilotCard,
   SystemCopilotResponse,
 } from "../../packages/contracts/system-config";
+import type { CapabilityLineageResponse } from "../../packages/contracts/capability-lineage";
 import type { IntegrationTaskStore } from "./integration-tasks";
 import type { McpExposureStore } from "./mcp-exposure-store";
 import type { SphotonCatalogService } from "./sphoton-catalog";
@@ -21,6 +22,7 @@ export interface SystemCopilotDeps {
   integrationTasks: IntegrationTaskStore;
   mcpExposure: McpExposureStore;
   operatorName: string;
+  buildLineage?: () => CapabilityLineageResponse;
 }
 
 export function reloadAllControlPlaneStores(deps: Pick<SystemCopilotDeps, "sphotonCatalog" | "integrationTasks" | "mcpExposure">) {
@@ -59,6 +61,30 @@ export function handleSystemCopilotMessage(message: string, deps: SystemCopilotD
   const { systemConfig, sphotonCatalog, operatorName } = deps;
   const lower = message.toLowerCase();
   const allEntities = systemConfig.list();
+
+  // 0. UX -> Data Model -> Tools Lineage & Mutability / LLM Dynamic UI Context
+  if (deps.buildLineage && /\b(lineage|ux\s*[-–>]+|read[- ]?only|updatable|editable|select\s+vs\s+update|llm\s*(ui|context|manifest)|mutab|what\s+can\s+be\s+updated)\b/.test(lower)) {
+    const lineage = deps.buildLineage();
+    return {
+      reply: `Showing the unified **UX → Data Model → Tools** lineage across **${lineage.summary.totalModels}** configured models: **${lineage.summary.totalSelectTools}** \`SELECT\` (read-only) tools, **${lineage.summary.totalUpdateTools}** \`UPDATE\` (write) tools (**${lineage.summary.approvalGatedTools}** approval-gated via \`${lineage.approverResolverToolRef}\`), **${lineage.summary.readOnlyFields}** read-only fields, and **${lineage.summary.updatableFields}** updatable fields.`,
+      cards: [{ kind: "capability_lineage", lineage }],
+      suggestedPrompts: ["Show approval loop", "Show system catalog", "Show health & drift", "Export tenant bundle"],
+    };
+  }
+
+  // 0b. Approval Loop Queue & Approver Resolver
+  if (deps.buildLineage && /\b(approval\s*loop|pending\s*approvals?|approver\s*resolver|who\s+approves|approvals?)\b/.test(lower)) {
+    const lineage = deps.buildLineage();
+    return {
+      reply: `Approval Loop powered by **\`${lineage.approverResolverToolRef}\`** — currently **${lineage.summary.pendingApprovals}** pending approval(s) and **${lineage.pendingApprovals.length}** total tracked request(s).`,
+      cards: [{
+        kind: "approval_loop",
+        approverResolverToolRef: lineage.approverResolverToolRef,
+        approvals: lineage.pendingApprovals,
+      }],
+      suggestedPrompts: ["Show UX to data model to tools lineage", "Show system catalog", "Show health & drift"],
+    };
+  }
 
   // 1. Rollback `<entityId>` to revision `<N>`
   const rollbackMatch = message.match(/\b(?:rollback|restore|revert)\b.*?\b(?:rev(?:ision)?\s*#?(\d+))\b/i);

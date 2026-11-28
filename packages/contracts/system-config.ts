@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CapabilityLineageResponse } from "./capability-lineage";
 
 export const systemConfigKindSchema = z.enum([
   "smass_virtual_model",
@@ -7,6 +8,7 @@ export const systemConfigKindSchema = z.enum([
   "integration",
   "task_contract",
   "mcp_exposure",
+  "approval_resolver",
 ]);
 export type SystemConfigKind = z.infer<typeof systemConfigKindSchema>;
 
@@ -108,6 +110,15 @@ export type SystemCopilotCard =
       driftCount: number;
       driftIssues: Array<{ domainId: string; modelId: string; message: string }>;
       domains: Array<{ domainId: string; entityCount: number; publishedVirtualTools: number }>;
+    }
+  | {
+      kind: "capability_lineage";
+      lineage: CapabilityLineageResponse;
+    }
+  | {
+      kind: "approval_loop";
+      approverResolverToolRef: string;
+      approvals: CapabilityLineageResponse["pendingApprovals"];
     };
 
 export type SystemCopilotResponse = {

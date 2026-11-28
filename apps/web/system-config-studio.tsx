@@ -6,9 +6,11 @@ import {
   Copy,
   Database,
   Download,
+  GitMerge,
   HardDrive,
   History,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Upload,
@@ -21,6 +23,7 @@ import type {
   SystemCopilotCard,
 } from "../../packages/contracts/system-config";
 import { api, toolSetupErrorMessage } from "./api";
+import { ApprovalLoopCard, CapabilityLineageSummaryCard } from "./capability-lineage-studio";
 
 type ChatMsg = {
   id: string;
@@ -34,6 +37,8 @@ type ChatMsg = {
 
 const QUICK_PROMPTS = [
   { label: "System catalog", prompt: "Show system catalog", Icon: HardDrive },
+  { label: "UX → Model → Tools", prompt: "Show UX to data model to tools lineage", Icon: GitMerge },
+  { label: "Approval loop", prompt: "Show approval loop", Icon: ShieldAlert },
   { label: "System DB schema", prompt: "Show system DB schema", Icon: Database },
   { label: "Health & drift", prompt: "Show health & drift", Icon: ShieldCheck },
   { label: "Recent revisions", prompt: "Show recent revisions", Icon: History },
@@ -48,6 +53,7 @@ const KIND_LABELS: Record<SystemConfigKind, string> = {
   integration: "Integrations",
   task_contract: "Task Contracts",
   mcp_exposure: "MCP Exposure",
+  approval_resolver: "Approval Resolvers",
 };
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -639,6 +645,24 @@ export function SystemConfigStudio() {
                       </ul>
                     )}
                   </section>
+                );
+              }
+              if (card.kind === "capability_lineage") {
+                return (
+                  <CapabilityLineageSummaryCard
+                    key={idx}
+                    lineage={card.lineage}
+                    onOpenApprovals={() => void send("Show approval loop")}
+                  />
+                );
+              }
+              if (card.kind === "approval_loop") {
+                return (
+                  <ApprovalLoopCard
+                    key={idx}
+                    approverResolverToolRef={card.approverResolverToolRef}
+                    approvals={card.approvals}
+                  />
                 );
               }
               return null;

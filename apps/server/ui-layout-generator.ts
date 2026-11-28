@@ -370,12 +370,13 @@ function synthesizeBoundLayoutFromPrompt(prompt: string, domainId: DomainPackId,
   };
 }
 
-function buildLayoutSystemPrompt(
+export function buildLayoutSystemPrompt(
   domainId: DomainPackId,
   fields: (typeof dataDictionary)[number][],
   validTargets: UiTargetOption[],
   customKeys: string[],
   bindingCatalog?: SphotonBindingCatalog,
+  capabilityLineagePrompt?: string,
 ): string {
   const dictLines = fields.map((d) => `- ${d.key} (${d.group}, ${d.kind}): ${d.label}`);
   if (customKeys.length > 0) {
@@ -407,6 +408,7 @@ function buildLayoutSystemPrompt(
     ...dictLines,
     ...(sphotonLines.length > 0 ? ["", "EXPOSED SFIELD TOOL FIELDS (sphoton catalog):", ...sphotonLines] : []),
     ...(sphotonActions.length > 0 ? ["", "EXPOSED SFIELD ACTIONS (sphoton catalog):", ...sphotonActions] : []),
+    ...(capabilityLineagePrompt ? ["", capabilityLineagePrompt] : []),
     "",
     `AVAILABLE INTENT TARGETS (optional): ${intentIds.map(({ target, label }) => `${target.id} (${label})`).join(", ")}`,
     "",
@@ -455,9 +457,10 @@ export async function generateBoundUiLayoutWithLlm(input: {
   validTargets: UiTargetOption[];
   customAttributeKeys?: string[];
   bindingCatalog?: SphotonBindingCatalog;
+  capabilityLineagePrompt?: string;
   signal?: AbortSignal;
 }): Promise<GeneratedBoundUiLayout> {
-  const { prompt, gateway, dataDir, domainId, validTargets, bindingCatalog } = input;
+  const { prompt, gateway, dataDir, domainId, validTargets, bindingCatalog, capabilityLineagePrompt } = input;
   const customKeys = domainId === "wealth" ? input.customAttributeKeys ?? [] : [];
   const fields = dataDictionary.filter(({ key }) => bindingDomain(key) === domainId);
   const allowedKeys = new Set<string>([...fields.map(({ key }) => key), ...customKeys]);
@@ -468,7 +471,7 @@ export async function generateBoundUiLayoutWithLlm(input: {
     const timer = setTimeout(() => controller.abort(), 16_000);
     timer.unref();
     try {
-      const systemPrompt = buildLayoutSystemPrompt(domainId, fields, validTargets, customKeys, bindingCatalog);
+      const systemPrompt = buildLayoutSystemPrompt(domainId, fields, validTargets, customKeys, bindingCatalog, capabilityLineagePrompt);
       const raw = await callConfiguredLlmJson(gateway, dataDir, systemPrompt, prompt, controller.signal);
       const design = sanitizeCandidateDesign(raw, prompt, validTargets);
       if (design) {
