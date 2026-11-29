@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  Activity, ArrowRight, CheckCircle2, Cloud, Database, FileCode2, FileText, Globe, KeyRound,
-  Layers, Lock, Play, Plug, RefreshCw, ShieldCheck, Sparkles, Terminal, Trash2, Wrench, XCircle,
+  Activity, ArrowRight, CheckCircle2, FileCode2, KeyRound,
+  Layers, Lock, Play, Plug, RefreshCw, ShieldCheck, Sparkles, Trash2, XCircle,
 } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import type { DomainPackId } from "../../packages/contracts/domain-packs";
@@ -9,11 +9,11 @@ import type {
   ConnectorAuthMode,
   ConnectorTemplate,
   OnboardConnectorInput,
-  OnboardingCategory,
   TestConnectorResult,
   ToolOnboardingView,
 } from "../../packages/contracts/tool-onboarding";
 import { api, toolSetupErrorMessage } from "./api";
+import { ConnectorIconBadge } from "./connector-icons";
 import "./tool-onboarding-studio.css";
 
 type CategoryFilter = "all" | "rest_api" | "database" | "salesforce_360" | "segment_cdp" | "adobe_aem" | "other";
@@ -38,18 +38,6 @@ const AUTH_MODE_OPTIONS: Array<{ value: ConnectorAuthMode; label: string }> = [
   { value: "basic", label: "Basic Auth / DSN (Vault)" },
   { value: "none", label: "No Auth (Public / Sandbox)" },
 ];
-
-function iconForCategory(category: OnboardingCategory) {
-  switch (category) {
-    case "rest_api": return Globe;
-    case "database": return Database;
-    case "salesforce_360": return Cloud;
-    case "segment_cdp": return Activity;
-    case "adobe_aem": return FileText;
-    case "mcp_server": return Terminal;
-    case "custom": return Wrench;
-  }
-}
 
 function draftFromTemplate(tpl: ConnectorTemplate): OnboardConnectorInput {
   return {
@@ -285,9 +273,17 @@ export function ToolOnboardingStudio() {
       {draft && (
         <section className="onboarding-wizard" aria-label="Connector onboarding wizard">
           <div className="onboarding-wizard-head">
-            <div>
-              <span className="onboarding-badge">{draft.category.replaceAll("_", " ")}</span>
-              <h2>Onboard: {draft.name}</h2>
+            <div className="onboarding-wizard-title-row">
+              <ConnectorIconBadge
+                templateId={draft.templateId}
+                category={draft.category}
+                databaseEngine={draft.database?.engine}
+                size="lg"
+              />
+              <div>
+                <span className="onboarding-badge">{draft.category.replaceAll("_", " ")}</span>
+                <h2>Onboard: {draft.name}</h2>
+              </div>
             </div>
             <button type="button" className="secondary-button" onClick={() => { setDraft(null); setTestResult(null); }}>
               Close wizard
@@ -704,12 +700,15 @@ export function ToolOnboardingStudio() {
         </div>
 
         <div className="onboarding-catalog-grid">
-          {filteredTemplates.map((tpl) => {
-            const Icon = iconForCategory(tpl.category);
-            return (
+          {filteredTemplates.map((tpl) => (
               <article key={tpl.templateId} className="onboarding-card">
                 <div className="onboarding-card-top">
-                  <span className="onboarding-card-icon"><Icon size={17} aria-hidden="true" /></span>
+                  <ConnectorIconBadge
+                    templateId={tpl.templateId}
+                    category={tpl.category}
+                    databaseEngine={tpl.defaultDatabase?.engine}
+                    size="md"
+                  />
                   <span className="onboarding-badge">{tpl.badge}</span>
                 </div>
                 <h3>{tpl.name}</h3>
@@ -729,8 +728,7 @@ export function ToolOnboardingStudio() {
                   </button>
                 </div>
               </article>
-            );
-          })}
+          ))}
         </div>
       </section>
 
@@ -745,13 +743,16 @@ export function ToolOnboardingStudio() {
           </div>
         ) : (
           <div className="onboarding-active-list">
-            {view.connectors.map((conn) => {
-              const Icon = iconForCategory(conn.category);
-              return (
+            {view.connectors.map((conn) => (
                 <article key={conn.id} className="onboarding-active-row">
                   <div className="onboarding-active-main">
                     <div className="onboarding-active-title">
-                      <Icon size={16} aria-hidden="true" />
+                      <ConnectorIconBadge
+                        templateId={conn.templateId}
+                        category={conn.category}
+                        databaseEngine={conn.database?.engine}
+                        size="sm"
+                      />
                       <strong>{conn.name}</strong>
                       <code>{conn.id}</code>
                       <span className="onboarding-badge">{conn.domainId}</span>
@@ -780,8 +781,7 @@ export function ToolOnboardingStudio() {
                     </button>
                   </div>
                 </article>
-              );
-            })}
+            ))}
           </div>
         )}
       </section>

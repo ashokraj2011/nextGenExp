@@ -180,11 +180,136 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
-  border-radius: var(--card-radius-inner, 8px);
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  border: 1px solid var(--teal-border);
   background: var(--teal-pale);
   color: var(--teal-dark);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.onboarding-card-icon.size-sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.onboarding-card-icon.size-md {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+}
+
+.onboarding-card-icon.size-lg {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.onboarding-card:hover .onboarding-card-icon {
+  transform: scale(1.04);
+}
+
+/* Distinct copyright-safe category color tones (Light mode) */
+.onboarding-card-icon.tone-emerald {
+  background: rgba(22, 163, 74, 0.10);
+  border-color: rgba(22, 163, 74, 0.26);
+  color: #15803d;
+}
+.onboarding-card-icon.tone-cobalt {
+  background: rgba(37, 99, 235, 0.10);
+  border-color: rgba(37, 99, 235, 0.25);
+  color: #1d4ed8;
+}
+.onboarding-card-icon.tone-amber {
+  background: rgba(217, 119, 6, 0.11);
+  border-color: rgba(217, 119, 6, 0.28);
+  color: #b45309;
+}
+.onboarding-card-icon.tone-sky {
+  background: rgba(2, 132, 199, 0.10);
+  border-color: rgba(2, 132, 199, 0.26);
+  color: #0369a1;
+}
+.onboarding-card-icon.tone-azure {
+  background: rgba(14, 116, 144, 0.10);
+  border-color: rgba(14, 116, 144, 0.26);
+  color: #0e7490;
+}
+.onboarding-card-icon.tone-teal {
+  background: rgba(13, 148, 136, 0.10);
+  border-color: rgba(13, 148, 136, 0.26);
+  color: #0f766e;
+}
+.onboarding-card-icon.tone-rose {
+  background: rgba(220, 38, 38, 0.09);
+  border-color: rgba(220, 38, 38, 0.24);
+  color: #b91c1c;
+}
+.onboarding-card-icon.tone-violet {
+  background: rgba(124, 58, 237, 0.10);
+  border-color: rgba(124, 58, 237, 0.25);
+  color: #6d28d9;
+}
+.onboarding-card-icon.tone-slate {
+  background: rgba(71, 85, 105, 0.10);
+  border-color: rgba(71, 85, 105, 0.25);
+  color: #334155;
+}
+
+/* Dark mode luminous strokes & translucent hairlines */
+[data-theme="dark"] .onboarding-card-icon.tone-emerald {
+  background: rgba(74, 222, 128, 0.12);
+  border-color: rgba(74, 222, 128, 0.26);
+  color: #4ade80;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-cobalt {
+  background: rgba(96, 165, 250, 0.13);
+  border-color: rgba(96, 165, 250, 0.28);
+  color: #60a5fa;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-amber {
+  background: rgba(251, 191, 36, 0.13);
+  border-color: rgba(251, 191, 36, 0.28);
+  color: #fbbf24;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-sky {
+  background: rgba(56, 189, 248, 0.13);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #38bdf8;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-azure {
+  background: rgba(34, 211, 238, 0.12);
+  border-color: rgba(34, 211, 238, 0.26);
+  color: #22d3ee;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-teal {
+  background: rgba(45, 212, 191, 0.13);
+  border-color: rgba(45, 212, 191, 0.28);
+  color: #2dd4bf;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-rose {
+  background: rgba(248, 113, 113, 0.13);
+  border-color: rgba(248, 113, 113, 0.28);
+  color: #f87171;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-violet {
+  background: rgba(167, 139, 250, 0.13);
+  border-color: rgba(167, 139, 250, 0.28);
+  color: #a78bfa;
+}
+[data-theme="dark"] .onboarding-card-icon.tone-slate {
+  background: rgba(148, 163, 184, 0.13);
+  border-color: rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+}
+
+.onboarding-wizard-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .onboarding-badge {
