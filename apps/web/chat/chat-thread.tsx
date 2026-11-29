@@ -179,43 +179,53 @@ export function Chat({
     const restoring = initialTurn.current === id;
     if (lastAnchor.current !== id) {
       lastAnchor.current = id;
-      const user = message.previousElementSibling ?? message;
-      const top = user.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop;
-      scroll.scrollTop = Math.max(0, top - 24);
+      pausedTurn.current = undefined;
     }
     if (pausedTurn.current === id) return;
 
-    const interaction = new AbortController();
-    let pinnedToBottom = true;
-    let lastObservedHeight = scroll.scrollHeight;
-    const syncBottomPin = () => {
-      // Only update pin state when user scrolled (ignore height growth from newly hydrating cards)
-      if (scroll.scrollHeight !== lastObservedHeight) {
-        lastObservedHeight = scroll.scrollHeight;
-        return;
+    const scrollToEnd = (instant = false) => {
+      const target = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+      if (target > scroll.scrollTop + 1) {
+        scroll.scrollTo({ top: target, behavior: instant || motion.matches ? "instant" : "smooth" });
       }
-      pinnedToBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
     };
+
+    // Scroll immediately when the turn mounts or finishes (covers already-laid-out cards like Sketch-to-UI)
+    const initialFrame = requestAnimationFrame(() => scrollToEnd(restoring));
+
+    const interaction = new AbortController();
+    let mutationTimer: number | undefined;
+    const scheduleScrollToEnd = () => {
+      if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
+      mutationTimer = window.setTimeout(() => {
+        mutationTimer = undefined;
+        scrollToEnd(restoring);
+      }, 16);
+    };
+
     const observer = new ResizeObserver(() => {
-      lastObservedHeight = scroll.scrollHeight;
-      if (!restoring && !pinnedToBottom) return;
-      // Leave the question in view when the reply fits. Otherwise reveal the end above the composer.
-      const top = restoring ? scroll.scrollHeight - scroll.clientHeight
-        : Math.ceil(scroll.scrollTop + message.getBoundingClientRect().bottom - scroll.getBoundingClientRect().bottom + 8);
-      if (top > scroll.scrollTop + 1) scroll.scrollTo({ top, behavior: motion.matches ? "instant" : "smooth" });
+      scrollToEnd(restoring);
     });
-    const stop = () => { observer.disconnect(); interaction.abort(); };
+    const mutations = new MutationObserver(() => {
+      scheduleScrollToEnd();
+    });
+    const stop = () => {
+      cancelAnimationFrame(initialFrame);
+      if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
+      observer.disconnect();
+      mutations.disconnect();
+      interaction.abort();
+    };
     const pause = () => {
       pausedTurn.current = id;
       stop();
       scroll.scrollTo({ top: scroll.scrollTop, behavior: "instant" });
     };
-    // A2UI can finish laying out after the message mounts, and a recommendation can extend the preview.
-    if (restoring || replyReady) {
-      observer.observe(list);
-      observer.observe(scroll);
-    }
-    scroll.addEventListener("scroll", syncBottomPin, { passive: true, signal: interaction.signal });
+    // Keep scrolling to the end while streaming text, A2UI surfaces, charts, or delayed handoff cards hydrate.
+    observer.observe(list);
+    observer.observe(message);
+    observer.observe(scroll);
+    mutations.observe(message, { childList: true, subtree: true });
     for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
       scroll.addEventListener(event, pause, { passive: true, signal: interaction.signal });
     }
