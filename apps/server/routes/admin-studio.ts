@@ -32,6 +32,8 @@ import {
 import type { IdentityRbacService } from "../identity-rbac";
 import type { SecretVault } from "../secret-vault";
 import { parseConnectorSource, type ToolOnboardingService } from "../tool-onboarding";
+import type { CustomAgentService } from "../custom-agents";
+import { saveAgentInputSchema, testAgentInputSchema } from "../../../packages/contracts/custom-agents";
 import {
   onboardConnectorInputSchema,
   parseConnectorSourceInputSchema,
@@ -224,6 +226,7 @@ export interface AdminStudioRouteDeps {
   piiFirewall: PiiFirewallStore;
   sphotonCatalog: SphotonCatalogService;
   toolOnboarding?: ToolOnboardingService;
+  customAgents?: CustomAgentService;
   now: () => number;
   json: (res: ServerResponse, data: unknown, status?: number) => void;
   body: <S extends z.ZodTypeAny>(req: IncomingMessage, schema: S, limit?: number) => Promise<z.output<S>>;
@@ -242,7 +245,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
     approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
-    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, now, json, body,
+    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
   } = deps;
@@ -1143,6 +1146,64 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     json(res, { ...reset, view: toolOnboarding.view() });
     return true;
   }
+  // ── Saved @Agents Studio (create, edit, test, delete governed @handle agents) ──
+  if (id === "agents" && method === "GET" && customAgents) {
+    json(res, customAgents.buildStudioView());
+    return true;
+  }
+  if (id === "agents-save" && method === "POST" && customAgents) {
+    const input = await body(req, saveAgentInputSchema, 64 * 1024);
+    try {
+      const agent = customAgents.saveAgent(input, requireOperator());
+      json(res, { agent, view: customAgents.buildStudioView() }, 201);
+    } catch (err) {
+      throw new ApiError(400, "agent_save_failed", err instanceof Error ? err.message : "Could not save agent.");
+    }
+    return true;
+  }
+  if (id === "agents-delete" && method === "POST" && customAgents) {
+    const { idOrHandle } = await body(
+      req,
+      z.object({ idOrHandle: z.string().trim().min(1).max(80) }).strict(),
+      4 * 1024,
+    );
+    const deleted = customAgents.deleteAgent(idOrHandle, requireOperator());
+    json(res, { deleted, view: customAgents.buildStudioView() });
+    return true;
+  }
+  if (id === "agents-test" && method === "POST" && customAgents) {
+    const input = await body(req, testAgentInputSchema, 64 * 1024);
+    const target = input.draft
+      ? {
+          ...input.draft,
+          id: input.draft.id ?? `draft_${input.draft.handle}`,
+          builtin: false,
+          version: 1,
+          createdAt: new Date(now()).toISOString(),
+          updatedAt: new Date(now()).toISOString(),
+          updatedBy: requireOperator(),
+        }
+      : input.agentId
+        ? (customAgents.getById(input.agentId) ?? customAgents.getByHandle(input.agentId))
+        : undefined;
+    if (!target) {
+      throw new ApiError(404, "agent_not_found", "Select or draft an agent to test.");
+    }
+    const outcome = await customAgents.executeAgentTurn({
+      agent: target,
+      prompt: input.prompt,
+      personaId: input.personaId,
+      audience: input.audience,
+      actorName: requireOperator(),
+    });
+    json(res, {
+      ok: !outcome.invokedAgent.accessDeniedNotice,
+      replyText: outcome.replyText,
+      invokedAgent: outcome.invokedAgent,
+      latencyMs: outcome.latencyMs,
+    });
+    return true;
+  }
   if (id === "system-copilot" && method === "POST") {
     const { message } = await body(req, systemCopilotRequestSchema, 16 * 1024);
     try {
@@ -1164,6 +1225,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
           salesStore,
           writeAudit,
           toolOnboarding,
+          customAgents,
           origin,
           gateway,
           dataDir,

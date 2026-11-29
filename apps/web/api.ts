@@ -860,4 +860,25 @@ export const api = {
       "/api/admin/tool-onboarding-reset-circuit",
       { connectorId },
     ),
+  agentsCatalog: (opts?: { audience?: "customer" | "advisor" | "operator"; domain?: DomainPackId }) => {
+    const params = new URLSearchParams();
+    if (opts?.audience) params.set("audience", opts.audience);
+    if (opts?.domain) params.set("domain", opts.domain);
+    const qs = params.size ? `?${params}` : "";
+    return request<{ agents: import("../../packages/contracts/custom-agents").PublicAgentCatalogItem[] }>(`/api/agents${qs}`);
+  },
+  adminAgentsView: () =>
+    request<import("../../packages/contracts/custom-agents").AgentStudioView>("/api/admin/agents"),
+  adminAgentSave: (input: import("../../packages/contracts/custom-agents").SaveAgentInput) =>
+    request<{
+      agent: import("../../packages/contracts/custom-agents").CustomAgentProfile;
+      view: import("../../packages/contracts/custom-agents").AgentStudioView;
+    }>("/api/admin/agents-save", input),
+  adminAgentDelete: (idOrHandle: string) =>
+    request<{ deleted: boolean; view: import("../../packages/contracts/custom-agents").AgentStudioView }>(
+      "/api/admin/agents-delete",
+      { idOrHandle },
+    ),
+  adminAgentTest: (input: import("../../packages/contracts/custom-agents").TestAgentInput) =>
+    request<import("../../packages/contracts/custom-agents").TestAgentResult>("/api/admin/agents-test", input),
 };

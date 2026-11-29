@@ -60,6 +60,7 @@ const KIND_LABELS: Record<SystemConfigKind, string> = {
   auth_mode: "Auth Mode",
   secret_ref: "Vault Secret Refs",
   tool_connector: "Tool Connectors",
+  agent_profile: "Saved @Agents",
 };
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });

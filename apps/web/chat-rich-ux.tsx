@@ -4,11 +4,14 @@ import {
   Pin, Plus, Search, Send, Sparkles, Table2, Trash2, UserCheck, X,
 } from "lucide-react";
 import type { TurnView } from "../../packages/contracts/api";
+import type { PublicAgentCatalogItem } from "../../packages/contracts/custom-agents";
 import type { HandoffTicket } from "../../packages/contracts/handoff";
 import type { KnowledgeCitation } from "../../packages/contracts/knowledge-base";
 import type { DisplayExperience } from "../../packages/contracts/surface";
+import { AgentIconBadge } from "./agent-icons";
 import { api, toolSetupErrorMessage } from "./api";
 import { ExperienceCanvasView } from "./surface";
+import "./agent-studio.css";
 import "./chat-rich-ux.css";
 import "./immersive-ux.css";
 
@@ -75,6 +78,71 @@ export function SlashCommandMenu({ commands, activeIndex, onPick }: {
             {cmd.domain && <span className="slash-menu-domain">{cmd.domain}</span>}
           </span>
           <small className="slash-menu-hint">{cmd.hint}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ============================================================================
+ * 1b. @Agent Mention Autocomplete Palette
+ * ========================================================================== */
+
+export function extractActiveMentionQuery(draft: string): { query: string; start: number; end: number } | null {
+  const match = /(?:^|\s)@([a-zA-Z0-9_-]*)$/.exec(draft);
+  if (!match) return null;
+  const query = (match[1] ?? "").toLowerCase();
+  const atPos = draft.lastIndexOf("@");
+  return { query, start: atPos, end: draft.length };
+}
+
+export function matchAgentMentions(draft: string, agents: readonly PublicAgentCatalogItem[]): PublicAgentCatalogItem[] {
+  const active = extractActiveMentionQuery(draft);
+  if (!active) return [];
+  const q = active.query;
+  if (!q) return [...agents];
+  return agents.filter(
+    (a) =>
+      a.handle.toLowerCase().includes(q) ||
+      a.name.toLowerCase().includes(q) ||
+      a.tagline.toLowerCase().includes(q),
+  );
+}
+
+export function AgentMentionMenu({ agents, activeIndex, onPick }: {
+  agents: PublicAgentCatalogItem[];
+  activeIndex: number;
+  onPick: (agent: PublicAgentCatalogItem) => void;
+}) {
+  if (!agents.length) return null;
+  return (
+    <div className="slash-menu agent-mention-menu" role="listbox" aria-label="Saved specialist @agents">
+      <div className="slash-menu-head">
+        <span>Saved @Agents ({agents.length})</span>
+        <span className="slash-menu-kbd">
+          <kbd>↑↓</kbd> <kbd>↵</kbd> select · <kbd>Esc</kbd>
+        </span>
+      </div>
+      {agents.map((agent, idx) => (
+        <button
+          key={agent.id}
+          type="button"
+          role="option"
+          aria-selected={idx === activeIndex}
+          className={"slash-menu-item agent-mention-item" + (idx === activeIndex ? " is-active" : "")}
+          onMouseDown={(e) => { e.preventDefault(); onPick(agent); }}
+        >
+          <span className="agent-mention-left">
+            <AgentIconBadge iconKey={agent.iconKey} tone={agent.tone} size="xs" />
+            <code>@{agent.handle}</code>
+          </span>
+          <span className="slash-menu-label">
+            {agent.name}
+            <span className={"slash-menu-domain agent-mention-gov mode-" + agent.governanceMode}>
+              {agent.governanceMode === "read_only" ? "Read-only" : agent.governanceMode === "dual_control" ? "Dual-control" : "Governed"}
+            </span>
+          </span>
+          <small className="slash-menu-hint">{agent.tagline}</small>
         </button>
       ))}
     </div>

@@ -1943,3 +1943,132 @@ test("Tool Onboarding Hub: pre-built REST APIs, Postgres/DynamoDB/Snowflake, Sal
   assert.ok(finalView.summary.liveTools >= 7);
   assert.ok(finalView.summary.approvalGatedTools >= 2);
 });
+
+
+test("Saved @Agents Studio & Chat @mention routing: starter specialists, RBAC visibility, read-only write guard, custom agent creation, and System Config Chat commands", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Admin Studio exposes all 5 starter agents; customer catalog hides operator-only @ops-triage
+  const studio = await client.request<{
+    agents: Array<{ id: string; handle: string; audiences: string[] }>;
+    summary: { totalAgents: number; customerFacingAgents: number };
+  }>("/api/admin/agents");
+  assert.equal(studio.summary.totalAgents, 5);
+  const handles = new Set(studio.agents.map((a) => a.handle));
+  for (const h of ["wealth-coach", "crm-advisor", "sql-analyst", "aem-content", "ops-triage"]) {
+    assert.ok(handles.has(h), `missing starter agent @${h}`);
+  }
+
+  const customerCatalog = await client.request<{ agents: Array<{ handle: string }> }>("/api/agents?audience=customer");
+  const custHandles = new Set(customerCatalog.agents.map((a) => a.handle));
+  assert.ok(custHandles.has("wealth-coach"));
+  assert.ok(custHandles.has("sql-analyst"));
+  assert.equal(custHandles.has("ops-triage"), false, "operator-only @ops-triage must be hidden from customer catalog");
+
+  // 2. Create a custom saved @agent via Admin API
+  const created = await client.request<{
+    agent: { id: string; handle: string; name: string; version: number };
+    view: { summary: { totalAgents: number } };
+  }>(
+    "/api/admin/agents-save",
+    {
+      handle: "sector-scout",
+      name: "Sector Exposure Scout",
+      tagline: "Read-only industry sector breakdown specialist",
+      domainId: "wealth",
+      iconKey: "analytics",
+      tone: "teal",
+      instructions: "Report verified sector weights and top holdings only.",
+      audiences: ["customer", "advisor", "operator"],
+      governanceMode: "read_only",
+      toolRefs: ["portfolio.snapshot.read@1.0.0", "holdings.sectors.read@1.0.0"],
+      starterPrompts: ["@sector-scout Break down my sector allocation"],
+      enabled: true,
+    },
+    201,
+  );
+  assert.equal(created.agent.handle, "sector-scout");
+  assert.equal(created.view.summary.totalAgents, 6);
+
+  // 3. Test @sql-analyst read query + read-only write guardrail via /api/admin/agents-test
+  const readTest = await client.request<{
+    ok: boolean;
+    replyText: string;
+    invokedAgent: { handle: string; toolsUsed: string[]; verifiedFacts: Array<{ label: string; value: string }> };
+  }>("/api/admin/agents-test", {
+    agentId: "sql-analyst",
+    prompt: "Break down my portfolio and sector exposure",
+    personaId: "demo-learner",
+    audience: "customer",
+  });
+  assert.equal(readTest.ok, true);
+  assert.equal(readTest.invokedAgent.handle, "sql-analyst");
+  assert.ok(readTest.invokedAgent.toolsUsed.includes("portfolio.snapshot.read@1.0.0"));
+  assert.ok(readTest.invokedAgent.verifiedFacts.length >= 3);
+
+  const blockedWriteTest = await client.request<{
+    ok: boolean;
+    invokedAgent: { handle: string; blockedWriteNotice?: string };
+  }>("/api/admin/agents-test", {
+    agentId: "sql-analyst",
+    prompt: "Change my monthly savings to $2,500",
+    personaId: "demo-learner",
+    audience: "customer",
+  });
+  assert.ok(blockedWriteTest.invokedAgent.blockedWriteNotice, "read-only agent must block write attempts");
+
+  // 4. RBAC check: customer invoking operator-only @ops-triage is denied cleanly
+  const deniedRbac = await client.request<{
+    ok: boolean;
+    invokedAgent: { accessDeniedNotice?: string };
+  }>("/api/admin/agents-test", {
+    agentId: "ops-triage",
+    prompt: "Show open P1 incidents",
+    personaId: "demo-learner",
+    audience: "customer",
+  });
+  assert.equal(deniedRbac.ok, false);
+  assert.ok(deniedRbac.invokedAgent.accessDeniedNotice);
+
+  // 5. Invoke @sector-scout in an actual live Customer Chat turn!
+  const boot = await client.request<{ defaultPersonaId: string; defaultScenarioId: string }>("/api/bootstrap");
+  const conv = await client.request<{ id: string }>("/api/conversations", {
+    personaId: boot.defaultPersonaId,
+    scenarioId: boot.defaultScenarioId,
+  }, 201);
+  const turnRes = await client.request<{ turnId: string; turn: { id: string } }>(
+    `/api/conversations/${conv.id}/turns`,
+    { message: "@sector-scout Show my portfolio and industry sector breakdown", clientRequestId: "req-agent-mention-1" },
+    202,
+  );
+  // Poll conversation until the @agent turn completes
+  let completedTurn: { status: string; invokedAgent?: { handle: string; verifiedFacts: unknown[] } } | undefined;
+  for (let i = 0; i < 40; i++) {
+    const view = await client.request<{ turns: Array<{ id: string; status: string; invokedAgent?: { handle: string; verifiedFacts: unknown[] } }> }>(
+      `/api/conversations/${conv.id}`,
+    );
+    const found = view.turns.find((tr) => tr.id === (turnRes.turn?.id ?? turnRes.turnId));
+    if (found && found.status === "completed") {
+      completedTurn = found;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  assert.ok(completedTurn, "expected @sector-scout chat turn to complete");
+  assert.equal(completedTurn?.invokedAgent?.handle, "sector-scout");
+  assert.ok((completedTurn?.invokedAgent?.verifiedFacts.length ?? 0) >= 3);
+
+  // 6. Create, list, and delete an agent directly via System Config Chat Copilot
+  const chatCreate = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Create agent @tax-helper name Tax Helper read-only for wealth",
+  });
+  assert.match(chatCreate.reply, /@tax-helper/);
+  const chatList = await client.request<{ reply: string }>("/api/admin/system-copilot", { message: "List agents" });
+  assert.match(chatList.reply, /@tax-helper/);
+  const chatDelete = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Delete agent @tax-helper",
+  });
+  assert.match(chatDelete.reply, /Deleted saved agent/i);
+});

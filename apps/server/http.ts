@@ -108,6 +108,8 @@ import { IntegrationTaskError, IntegrationTaskService, IntegrationTaskStore, set
 import { SecretVault } from "./secret-vault";
 import { IdentityRbacService } from "./identity-rbac";
 import { ToolOnboardingService } from "./tool-onboarding";
+import { CustomAgentService } from "./custom-agents";
+import { agentAudienceSchema } from "../../packages/contracts/custom-agents";
 import { createDemoMcpServer } from "./integration-mcp";
 import { draftValidateRequestSchema, integrationCopilotRequestSchema, integrationMcpDiscoverRequestSchema, runTaskRequestSchema } from "../../packages/contracts/integration-task";
 import { runIntegrationCopilot } from "./integration-copilot";
@@ -519,6 +521,21 @@ export async function startApp(options: Options) {
     sphotonCatalog,
     now,
   });
+  const customAgents = new CustomAgentService({
+    systemConfig,
+    toolOnboarding,
+    portfolioSnapshots,
+    goalProgressProvider,
+    tradeStore,
+    customer360,
+    opsStore,
+    salesStore,
+    goalStore,
+    approvalStore,
+    writeAudit,
+    approvalDispatcher,
+    now,
+  });
   workflowEngine.setIntegrationService(integrationService);
   const gatewayView = () => gatewayConfig.view(options.gateway, Boolean(options.onGatewayActivated), options.launchGatewaySource);
   const restartGateway = () => {
@@ -592,7 +609,7 @@ export async function startApp(options: Options) {
     isTenantAdmin: membership.isTenantAdmin,
     gateway: options.gateway, dataDir: options.dataDir, customer360, profileStore, portfolioSnapshots, goalProgressProvider,
     opsStore, salesStore, connectorStore, approvalStore, tradeStore, actionFlowStore, workflowEngine, knowledgeBase, widgetLibraries, piiFirewall,
-    goalStore, integrationService, sphotonCatalog, systemConfig, writeAudit, approvalDispatcher, onTradeSettle: makeTradeSettler,
+    goalStore, integrationService, sphotonCatalog, systemConfig, writeAudit, approvalDispatcher, customAgents, onTradeSettle: makeTradeSettler,
     mayReviewApproval: (actor, record) => publicationReviews.mayReview(actor, record),
   });
 
@@ -1230,7 +1247,7 @@ export async function startApp(options: Options) {
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
       omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
-      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, now, json, body, requireOperator, requireChatDomain,
+      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
     })) return;
     if (resource === "approvals" && id === "callback" && !operation && (method === "GET" || method === "POST")) {
@@ -1257,6 +1274,21 @@ export async function startApp(options: Options) {
         return;
       }
       return json(res, { ok: true, via: "signed_callback", approval: outcome.approval });
+    }
+    if (resource === "agents" && !id && method === "GET") {
+      const rawAudience = url.searchParams.get("audience") || (viewer ? "operator" : "customer");
+      const parsedAud = agentAudienceSchema.safeParse(rawAudience);
+      const requestedAud = parsedAud.success ? parsedAud.data : "customer";
+      // Prevent unauthenticated/customer sessions from enumerating operator-only agents
+      const effectiveAudience = requestedAud === "operator" && !viewer ? "customer" : requestedAud;
+      const rawDomain = url.searchParams.get("domain") || undefined;
+      const parsedDomain = rawDomain ? z.enum(domainPackIds).safeParse(rawDomain) : null;
+      return json(res, {
+        agents: customAgents.listPublicCatalog({
+          audience: effectiveAudience,
+          ...(parsedDomain?.success ? { domainId: parsedDomain.data } : {}),
+        }),
+      });
     }
     if (resource === "chat-capabilities" && !id && method === "GET") {
       const rawDomain = url.searchParams.get("domain") || "wealth";

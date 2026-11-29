@@ -79,6 +79,7 @@ import { collectCrossThreadStatus, isThreadStatusPrompt, runThreadStatusHarness 
 import { CustomerGoalStore, isGoalSetupPrompt } from "./goal-store";
 import { buildContextualContinuity } from "./contextual-continuity";
 import { detectChatGovernedEdit, runChatGovernedEdit } from "./chat-governed-edit";
+import { parseAgentMention, type CustomAgentService } from "./custom-agents";
 import type { SystemConfigStore } from "./system-config-store";
 import type { WriteAuditStore } from "./write-audit";
 import type { ApprovalDispatcher } from "./approval-dispatcher";
@@ -186,6 +187,7 @@ export class ExperienceService {
       systemConfig?: SystemConfigStore;
       writeAudit?: WriteAuditStore;
       approvalDispatcher?: ApprovalDispatcher;
+      customAgents?: CustomAgentService;
       onTradeSettle?: (principalId: string) => SettlementCallback;
     },
   ) {
@@ -659,6 +661,34 @@ export class ExperienceService {
         stage = "workflow";
         if (!await this.runCustomerWorkflow(runtime, current(), launch, signal)) throw new TurnFailure("workflow_unavailable");
         return;
+      }
+      // Explicit @agent mention routing: executes strictly within the saved agent's RBAC, tool scope & governance mode
+      if (!initial.workflow && !workspaceContext && domainTools?.customAgents) {
+        const mention = parseAgentMention(initial.public.message);
+        if (mention) {
+          const targetAgent = domainTools.customAgents.getByHandle(mention.handle);
+          if (targetAgent && targetAgent.enabled) {
+            const conv = this.store.conversation(initial.scope.conversationId, initial.scope.principalId);
+            const persona = findProfileById(conv.personaId);
+            const audience = conv.audience === "admin" || Boolean(initial.operatorName) ? "operator" : "customer";
+            const outcome = await domainTools.customAgents.executeAgentTurn({
+              agent: targetAgent,
+              prompt: mention.prompt,
+              personaId: conv.personaId,
+              audience,
+              actorName: initial.operatorName ?? persona?.displayName,
+            });
+            const now = this.now();
+            const result = compileChatReply(outcome.replyText, "reply", now + DECISION_TTL);
+            this.store.update(id, (row) => {
+              row.public.actionMode = "verified_experience";
+              row.public.invokedAgent = outcome.invokedAgent;
+              if (outcome.governedEdit) row.public.governedEdit = outcome.governedEdit;
+            });
+            this.store.finish(id, { type: "completed", result }, now);
+            return;
+          }
+        }
       }
       if (
         domain === "wealth"

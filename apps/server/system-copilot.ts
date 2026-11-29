@@ -40,6 +40,7 @@ import type { SecretVault } from "./secret-vault";
 import type { SphotonCatalogService } from "./sphoton-catalog";
 import type { SystemConfigStore } from "./system-config-store";
 import type { ToolOnboardingService } from "./tool-onboarding";
+import type { CustomAgentService } from "./custom-agents";
 import type { WriteAuditStore } from "./write-audit";
 
 export interface SystemCopilotDeps {
@@ -58,6 +59,7 @@ export interface SystemCopilotDeps {
   salesStore?: SalesDealStore;
   writeAudit?: WriteAuditStore;
   toolOnboarding?: ToolOnboardingService;
+  customAgents?: CustomAgentService;
   origin?: string;
   gateway?: GatewaySettings | null;
   dataDir?: string;
@@ -242,7 +244,82 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     };
   }
 
-  // 0a. Pre-Built Tool & Connector Onboarding via chat (REST APIs, Postgres/DynamoDB/Snowflake, Salesforce 360, Segment CDP, Adobe AEM)
+  // 0a. Saved @Agent management via chat ("Create agent @tax-helper ...", "List agents", "Delete agent @tax-helper")
+  if (deps.customAgents) {
+    if (/\b(list|show)\s+(?:all\s+)?(?:saved\s+|custom\s+)?agents?\b/i.test(lower)) {
+      const agents = deps.customAgents.listAgents();
+      const lines = agents.map((a) => `- **\`@${a.handle}\`** — ${a.name} (\`${a.governanceMode}\`, ${a.toolRefs.length} tools, audiences: ${a.audiences.join(", ")})`);
+      const updated = systemConfig.list();
+      return {
+        reply: `**${agents.length} saved @agents** ready to invoke in chat:\n${lines.join("\n")}`,
+        cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "agent_profile" }],
+        suggestedPrompts: ["Create agent @tax-helper read-only for wealth", "Show system catalog"],
+      };
+    }
+    const deleteAgentMatch = /\b(?:delete|remove)\s+agent\s+@?([a-z0-9_-]{2,32})\b/i.exec(message);
+    if (deleteAgentMatch) {
+      const handle = deleteAgentMatch[1]!.toLowerCase();
+      const removed = deps.customAgents.deleteAgent(handle, operatorName);
+      const updated = systemConfig.list();
+      return {
+        reply: removed
+          ? `Deleted saved agent **\`@${handle}\`** from \`system_entities\`.`
+          : `No saved agent found with handle \`@${handle}\`.`,
+        cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "agent_profile" }],
+        suggestedPrompts: ["List agents", "Create agent @tax-helper read-only for wealth"],
+      };
+    }
+    const createAgentMatch = /\b(?:create|add|save|register)\s+agent\s+@?([a-z][a-z0-9_-]{1,31})\b/i.exec(message);
+    if (createAgentMatch) {
+      const handle = createAgentMatch[1]!.toLowerCase();
+      const nameMatch = /\bname\s+["']?([^,"'\n]+?)["']?(?:\s+(?:read-only|readonly|governed|dual-control|for|with)\b|$)/i.exec(message);
+      const niceName = nameMatch?.[1]?.trim() || handle.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+      const domainMatch = /\bfor\s+(wealth|it_ops|sales_revops)\b/i.exec(message)?.[1]?.toLowerCase() as DomainPackId | undefined;
+      const governanceMode = /\bdual[\s-]?control\b/i.test(lower)
+        ? "dual_control" as const
+        : /\bgoverned[\s-]?write\b|\bwrite\b/i.test(lower)
+          ? "governed_write" as const
+          : "read_only" as const;
+      const toolRefs: string[] = [];
+      if (/portfolio|wealth|tax|holding/i.test(lower)) toolRefs.push("portfolio.snapshot.read@1.0.0", "holdings.sectors.read@1.0.0");
+      if (/goal|saving/i.test(lower)) toolRefs.push("goal.progress.read@1.0.0");
+      if (/salesforce|crm|sf360/i.test(lower)) toolRefs.push("sf360.profile.read@1.0.0", "cep.customer360.read@1.0.0");
+      if (/segment|cdp/i.test(lower)) toolRefs.push("segment.profile.read@1.0.0");
+      if (/adobe|aem|content/i.test(lower)) toolRefs.push("aem.fragment.read@1.0.0");
+      if (/sql|postgres|snowflake|dynamo/i.test(lower)) toolRefs.push("pg.holdings.query@1.0.0", "snowflake.analytics.query@1.0.0");
+      if (toolRefs.length === 0) toolRefs.push("portfolio.snapshot.read@1.0.0", "cep.customer360.read@1.0.0");
+
+      const saved = deps.customAgents.saveAgent(
+        {
+          handle,
+          name: niceName,
+          tagline: `Chat-created specialist (${governanceMode.replace("_", " ")})`,
+          description: `Created via System Config Chat by ${operatorName}. Invoke in chat with @${handle}.`,
+          domainId: domainMatch ?? "wealth",
+          iconKey: /crm|salesforce/.test(lower) ? "crm" : /aem|content/.test(lower) ? "content" : /sql|tax|analytic/.test(lower) ? "analytics" : "spark",
+          tone: /crm|salesforce/.test(lower) ? "azure" : /aem|content/.test(lower) ? "rose" : /sql|tax/.test(lower) ? "cobalt" : "emerald",
+          instructions: `Act as ${niceName}. Stay strictly within your assigned tools (${toolRefs.join(", ")}) and governance mode (${governanceMode}).`,
+          audiences: /\boperator[\s-]?only\b/i.test(lower) ? ["operator"] : ["customer", "advisor", "operator"],
+          governanceMode,
+          connectorIds: [],
+          toolRefs,
+          smassModelIds: [],
+          preferredModel: "default",
+          starterPrompts: [`@${handle} Summarize current verified insights`],
+          enabled: true,
+        },
+        operatorName,
+      );
+      const updated = systemConfig.list();
+      return {
+        reply: `Created saved agent **\`@${saved.handle}\`** (**${saved.name}**) in domain **\`${saved.domainId}\`** with governance **\`${saved.governanceMode}\`** and **${saved.toolRefs.length}** scoped tool(s). You can invoke it immediately in chat by typing **\`@${saved.handle}\`**.`,
+        cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "agent_profile" }],
+        suggestedPrompts: ["List agents", `Delete agent @${saved.handle}`, "Show system catalog"],
+      };
+    }
+  }
+
+  // 0b. Pre-Built Tool & Connector Onboarding via chat (REST APIs, Postgres/DynamoDB/Snowflake, Salesforce 360, Segment CDP, Adobe AEM)
   if (deps.toolOnboarding && /\b(onboard|connect|setup|set\s+up|add)\b/.test(lower) && /\b(salesforce|sf360|segment|cdp|adobe|aem|postgres|postgresql|dynamodb|snowflake|rest\s*api)\b/.test(lower)) {
     const keyword = /salesforce|sf360/.test(lower) ? "tpl_salesforce_360"
       : /segment|cdp/.test(lower) ? "tpl_segment_cdp"

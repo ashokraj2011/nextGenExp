@@ -190,6 +190,8 @@ export type TurnView = {
   contextualContinuity?: ContextualContinuityCard;
   /** Chat-driven governed edit outcome (direct update, live approval status, or read-only guardrail). */
   governedEdit?: ChatGovernedEditResult;
+  /** Specialist @agent attribution, scoped tool trace, and verified facts when invoked via @handle. */
+  invokedAgent?: import("./custom-agents").InvokedAgentSummary;
   /** Read-only, verified account surface published while recommendations are pending. */
   previewExperience?: DisplayExperience;
   experience?: DisplayExperience;

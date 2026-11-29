@@ -15,6 +15,7 @@ export const systemConfigKindSchema = z.enum([
   "auth_mode",
   "secret_ref",
   "tool_connector",
+  "agent_profile",
 ]);
 export type SystemConfigKind = z.infer<typeof systemConfigKindSchema>;
 

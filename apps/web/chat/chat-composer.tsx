@@ -6,8 +6,17 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { useAui } from "@assistant-ui/react";
 import { Mic, MicOff, Paperclip, PenTool, Play, Square } from "lucide-react";
 import { MAX_MESSAGE_LENGTH } from "../../../packages/contracts/domain";
+import type { PublicAgentCatalogItem } from "../../../packages/contracts/custom-agents";
 import type { DomainPack } from "../../../packages/contracts/domain-packs";
-import { matchSlashCommands, SLASH_COMMANDS, SlashCommandMenu, type SlashCommand } from "../chat-rich-ux";
+import {
+  AgentMentionMenu,
+  extractActiveMentionQuery,
+  matchAgentMentions,
+  matchSlashCommands,
+  SLASH_COMMANDS,
+  SlashCommandMenu,
+  type SlashCommand,
+} from "../chat-rich-ux";
 import {
   AttachmentChipList, composeMessageWithAttachments, createSampleAttachment,
   NextSuggestionChips, readAttachmentFile, SAMPLE_UPLOAD_DOCUMENTS, useVoiceInput,
@@ -47,6 +56,8 @@ export function Composer({
   const [dragOver, setDragOver] = useState(false);
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const [savedAgents, setSavedAgents] = useState<PublicAgentCatalogItem[]>([]);
   const [tenantSlashCommands, setTenantSlashCommands] = useState<SlashCommand[]>(SLASH_COMMANDS);
   useEffect(() => {
     let active = true;
@@ -60,10 +71,36 @@ export function Composer({
         }
       })
       .catch(() => { /* keep fallback defaults */ });
+    const audience = adminChat ? "operator" : "customer";
+    fetch(`/api/agents?audience=${encodeURIComponent(audience)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { agents?: PublicAgentCatalogItem[] } | null) => {
+        if (active && Array.isArray(data?.agents)) {
+          setSavedAgents(data.agents);
+        }
+      })
+      .catch(() => { /* ignore */ });
     return () => { active = false; };
-  }, [domainPack?.id]);
+  }, [domainPack?.id, adminChat]);
   const slashCommands = useMemo(() => matchSlashCommands(draft, tenantSlashCommands), [draft, tenantSlashCommands]);
+  const matchedAgents = useMemo(() => matchAgentMentions(draft, savedAgents), [draft, savedAgents]);
   useEffect(() => { setSlashIndex(0); }, [slashCommands.length, draft]);
+  useEffect(() => { setMentionIndex(0); }, [matchedAgents.length, draft]);
+
+  const pickAgentMention = (agent: PublicAgentCatalogItem) => {
+    const active = extractActiveMentionQuery(draft);
+    const next = active
+      ? `${draft.slice(0, active.start)}@${agent.handle} `
+      : `@${agent.handle} ${draft}`;
+    onDraft(next);
+    window.requestAnimationFrame(() => {
+      const el = input.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      }
+    });
+  };
 
   const runSlashCommand = (cmd: SlashCommand) => {
     onDraft("");
@@ -129,6 +166,30 @@ export function Composer({
   };
 
   function onKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (matchedAgents.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setMentionIndex((i) => (i + 1) % matchedAgents.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setMentionIndex((i) => (i - 1 + matchedAgents.length) % matchedAgents.length);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        const active = extractActiveMentionQuery(draft);
+        onDraft(active ? draft.slice(0, active.start).trimEnd() : "");
+        return;
+      }
+      if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey && !event.nativeEvent.isComposing) {
+        event.preventDefault();
+        const picked = matchedAgents[mentionIndex] ?? matchedAgents[0];
+        if (picked) pickAgentMention(picked);
+        return;
+      }
+    }
     if (slashCommands.length > 0) {
       if (event.key === "ArrowDown") {
         event.preventDefault();
@@ -180,6 +241,7 @@ export function Composer({
       )}
       {pending && !running && !activeNotice && <div className="submit-status" role="status">Sending…</div>}
       <div className="composer-slash-wrap">
+      <AgentMentionMenu agents={matchedAgents} activeIndex={mentionIndex} onPick={pickAgentMention} />
       <SlashCommandMenu commands={slashCommands} activeIndex={slashIndex} onPick={runSlashCommand} />
       <form
         className={"composer" + (dragOver ? " is-drag-over" : "") + (attachments.length ? " has-attachments" : "")}
@@ -201,6 +263,26 @@ export function Composer({
               onChange={(event) => onDraft(event.target.value)} onKeyDown={onKeyDown} />
           </div>
           <div className="composer-tools">
+            <button
+              type="button"
+              className={"composer-tool-btn composer-slash-btn composer-mention-btn" + (matchedAgents.length > 0 ? " is-active" : "")}
+              aria-label="Mention a saved @agent"
+              aria-pressed={matchedAgents.length > 0}
+              title="Invoke a saved specialist agent (@)"
+              disabled={disabled || pending}
+              onClick={() => {
+                if (matchedAgents.length > 0) {
+                  const active = extractActiveMentionQuery(draft);
+                  onDraft(active ? draft.slice(0, active.start).trimEnd() : "");
+                } else {
+                  const prefix = draft && !draft.endsWith(" ") ? `${draft} @` : `${draft}@`;
+                  onDraft(prefix);
+                  input.current?.focus();
+                }
+              }}
+            >
+              @
+            </button>
             <button
               type="button"
               className={"composer-tool-btn composer-slash-btn" + (slashCommands.length > 0 ? " is-active" : "")}
@@ -340,7 +422,7 @@ export function Composer({
         </span>
         <div className="composer-footer-right">
           {nearLimit && <span className="composer-count">{draft.length}/{MAX_MESSAGE_LENGTH}</span>}
-          <p className="composer-hint">Type / for commands <span aria-hidden="true">·</span> Enter to send <span aria-hidden="true">·</span> Shift+Enter for a new line</p>
+          <p className="composer-hint">Type @ for agents <span aria-hidden="true">·</span> / for commands <span aria-hidden="true">·</span> Enter to send <span aria-hidden="true">·</span> Shift+Enter for a new line</p>
         </div>
       </div>
       {hero && showStarters && <StarterPrompts disabled={disabled || pending} adminChat={adminChat} />}

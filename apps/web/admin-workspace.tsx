@@ -11,6 +11,7 @@ const SIDEBAR_STORAGE_KEY = "cep.adminSidebarCollapsed";
 
 const Tools = lazy(() => import("./admin").then(({ AdminPage }) => ({ default: AdminPage })));
 const ToolOnboardingStudio = lazy(() => import("./tool-onboarding-studio").then(({ ToolOnboardingStudio }) => ({ default: ToolOnboardingStudio })));
+const AgentStudio = lazy(() => import("./agent-studio").then(({ AgentStudio }) => ({ default: AgentStudio })));
 const DataModelStudio = lazy(() => import("./data-model-studio").then(({ DataModelStudio }) => ({ default: DataModelStudio })));
 const CapabilityLineageStudio = lazy(() => import("./capability-lineage-studio").then(({ CapabilityLineageStudio }) => ({ default: CapabilityLineageStudio })));
 const IdentityVaultStudio = lazy(() => import("./identity-vault-studio").then(({ IdentityVaultStudio }) => ({ default: IdentityVaultStudio })));
@@ -106,6 +107,7 @@ export function AdminWorkspace() {
         <Suspense fallback={<p className="workspace-loading" role="status">Loading…</p>}>
           {path === adminPaths.tools && <Tools />}
           {path === adminPaths.onboarding && <ToolOnboardingStudio />}
+          {path === adminPaths.agents && <AgentStudio />}
           {path === adminPaths.dataModels && <DataModelStudio />}
           {path === adminPaths.lineage && <CapabilityLineageStudio />}
           {path === adminPaths.identity && <IdentityVaultStudio />}

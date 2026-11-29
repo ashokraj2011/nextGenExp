@@ -16,6 +16,8 @@ import {
   type SurfaceArbitrationTrace,
   type TurnView,
 } from "../../../packages/contracts/api";
+import type { InvokedAgentSummary } from "../../../packages/contracts/custom-agents";
+import { AgentIconBadge } from "../agent-icons";
 import { api } from "../api";
 import { TurnRichActions } from "../chat-rich-ux";
 import { SpeakButton } from "../composer-extras";
@@ -626,6 +628,46 @@ function ReplyText() {
 
 const replyParts = { Text: ReplyText };
 
+function InvokedAgentFactsCard({ agent }: { agent: InvokedAgentSummary }) {
+  const hasFacts = agent.verifiedFacts.length > 0;
+  const hasGuard = Boolean(agent.blockedWriteNotice || agent.accessDeniedNotice);
+  if (!hasFacts && !hasGuard && agent.toolsUsed.length === 0) return null;
+
+  return (
+    <section className="invoked-agent-card" aria-label={`Specialist @${agent.handle} verified output`}>
+      {hasGuard && (
+        <div className="invoked-agent-guardrail" role="status">
+          <Lock size={14} aria-hidden="true" />
+          <span>{agent.blockedWriteNotice ?? agent.accessDeniedNotice}</span>
+        </div>
+      )}
+      {hasFacts && (
+        <div className="invoked-agent-facts">
+          {agent.verifiedFacts.map((fact, idx) => (
+            <div key={idx} className="invoked-agent-fact">
+              <span className="invoked-agent-fact-label">{fact.label}</span>
+              <strong className="invoked-agent-fact-val">{fact.value}</strong>
+              <span className="invoked-agent-fact-src">{fact.source}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {(agent.toolsUsed.length > 0 || agent.connectorsUsed.length > 0) && (
+        <div className="invoked-agent-meta">
+          <span>
+            Scoped tools: <code>{agent.toolsUsed.join(" · ") || "none"}</code>
+          </span>
+          {agent.connectorsUsed.length > 0 && (
+            <span>
+              Connectors: <strong>{agent.connectorsUsed.join(", ")}</strong>
+            </span>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function AssistantMessage() {
   const turn = useAuiState((state) => state.message.metadata.custom?.turn as TurnView | undefined);
   const {
@@ -696,15 +738,32 @@ export function AssistantMessage() {
       onRunPrompt={runPrompt}
     />
   );
+  const invokedAgent = turn.invokedAgent;
+  const invokedAgentCard = turn.status === "completed" && invokedAgent && (
+    <InvokedAgentFactsCard agent={invokedAgent} />
+  );
 
   return (
     <MessagePrimitive.Root ref={element} className="assistant-message"
       data-live-reply={arrivedLive && (turn.previewExperience || turn.status === "completed") && !adminChat ? "" : undefined}>
       <div className="stream-assistant-row">
-        <LabMark small />
+        {invokedAgent ? (
+          <AgentIconBadge iconKey={invokedAgent.iconKey} tone={invokedAgent.tone} size="sm" />
+        ) : (
+          <LabMark small />
+        )}
         <div className="assistant-content">
           <header className="stream-meta-line">
-            <strong>Your assistant</strong>
+            <strong>{invokedAgent ? `@${invokedAgent.handle} · ${invokedAgent.name}` : "Your assistant"}</strong>
+            {invokedAgent && (
+              <span className={`agent-gov-badge mode-${invokedAgent.governanceMode}`}>
+                {invokedAgent.governanceMode === "read_only"
+                  ? "Read-Only"
+                  : invokedAgent.governanceMode === "dual_control"
+                    ? "Dual-Control"
+                    : "Governed"}
+              </span>
+            )}
             <span className="turn-meta">{timeFormat.format(new Date(turn.createdAt))}</span>
           </header>
 
@@ -743,6 +802,7 @@ export function AssistantMessage() {
               {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
               {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
               {!recommendation && companion}
+              {invokedAgentCard}
               {governedEditCard}
               {continuityCard}
             </LiveCardHandoffContext.Provider>
