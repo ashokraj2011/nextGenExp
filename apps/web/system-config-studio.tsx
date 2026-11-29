@@ -59,6 +59,7 @@ const KIND_LABELS: Record<SystemConfigKind, string> = {
   rbac_policy: "RBAC Policy",
   auth_mode: "Auth Mode",
   secret_ref: "Vault Secret Refs",
+  tool_connector: "Tool Connectors",
 };
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });

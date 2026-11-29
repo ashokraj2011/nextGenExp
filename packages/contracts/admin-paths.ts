@@ -1,5 +1,6 @@
 export const adminPaths = {
   tools: "/admin",
+  onboarding: "/admin/onboarding",
   dataModels: "/admin/data-models",
   lineage: "/admin/lineage",
   identity: "/admin/identity",

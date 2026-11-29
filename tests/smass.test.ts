@@ -1810,3 +1810,136 @@ test("100% chat-configurable control plane: SSO/CIAM, RBAC, Vault, cURL import, 
   assert.ok(approveChat.reply.includes("Approved"));
   assert.ok(approveChat.reply.includes("executed"));
 });
+
+test("Tool Onboarding Hub: pre-built REST APIs, Postgres/DynamoDB/Snowflake, Salesforce 360, Segment CDP, and Adobe AEM with Vault, SQL guard, retries, rate-limits, and chat onboarding", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Verify all 5 requested pre-built connector families (+ MCP & Custom) exist in catalog
+  const initial = await client.request<{
+    templates: Array<{ templateId: string; category: string; name: string; defaultTools: Array<{ toolRef: string }> }>;
+    connectors: unknown[];
+  }>("/api/admin/tool-onboarding");
+  const tplIds = new Set(initial.templates.map((item) => item.templateId));
+  for (const required of [
+    "tpl_rest_api",
+    "tpl_db_postgres",
+    "tpl_db_dynamodb",
+    "tpl_db_snowflake",
+    "tpl_salesforce_360",
+    "tpl_segment_cdp",
+    "tpl_adobe_aem",
+    "tpl_mcp_server",
+    "tpl_custom",
+  ]) {
+    assert.ok(tplIds.has(required), `missing pre-built template ${required}`);
+  }
+
+  // 2. Parse OpenAPI 3.x JSON into REST API tool contracts
+  const parsedOpenApi = await client.request<{
+    draft: { name: string; tools: Array<{ toolRef: string; effect: string }> };
+  }>("/api/admin/tool-onboarding-parse", {
+    sourceKind: "openapi",
+    domainId: "wealth",
+    rawInput: JSON.stringify({
+      openapi: "3.0.3",
+      info: { title: "Custodian Core API", version: "1.0.0" },
+      servers: [{ url: "https://api.custodian.example/v1" }],
+      paths: {
+        "/accounts/{id}": { get: { operationId: "getAccount", summary: "Read account" } },
+        "/transfers": { post: { operationId: "createTransfer", summary: "Submit transfer" } },
+      },
+    }),
+  });
+  assert.equal(parsedOpenApi.draft.name, "Custodian Core API");
+  assert.equal(parsedOpenApi.draft.tools.length, 2);
+  assert.equal(parsedOpenApi.draft.tools[0]!.effect, "read");
+  assert.equal(parsedOpenApi.draft.tools[1]!.effect, "write");
+
+  // 3. Onboard Salesforce 360 with encrypted Vault secret (plaintext must never leak into connector payload)
+  const sfTpl = initial.templates.find((item) => item.templateId === "tpl_salesforce_360")! as Record<string, unknown>;
+  const onboardedSf = await client.request<{
+    connector: { id: string; auth: { vaultSecretId?: string }; sphotonExposedCount: number; tools: unknown[] };
+  }>(
+    "/api/admin/tool-onboarding-onboard",
+    {
+      templateId: "tpl_salesforce_360",
+      category: "salesforce_360",
+      domainId: "sales_revops",
+      name: "Salesforce 360 Prod",
+      baseUrl: "https://acme.my.salesforce.com/services/data/v61.0",
+      sandboxMode: true,
+      auth: sfTpl.defaultAuth,
+      newSecretKey: "sf360_prod_oauth",
+      newSecretValue: "super-secret-oauth-client-secret-999",
+      resilience: sfTpl.defaultResilience,
+      tools: sfTpl.defaultTools,
+      autoPublishSmassModel: true,
+      autoExposeSphotonFields: true,
+    },
+    201,
+  );
+  assert.equal(onboardedSf.connector.auth.vaultSecretId, "sf360_prod_oauth");
+  assert.ok(!JSON.stringify(onboardedSf).includes("super-secret-oauth-client-secret-999"), "plaintext secret must never be echoed");
+  assert.ok(onboardedSf.connector.sphotonExposedCount >= 4, "verified fields should auto-expose to sphoton");
+
+  // 4. Test resilience: transient 503 auto-retry recovery & 429 rate-limit enforcement
+  const retryTest = await client.request<{
+    result: { ok: boolean; httpStatus: number; attempts: number; retriesUsed: number; circuitState: string };
+  }>("/api/admin/tool-onboarding-test", {
+    connectorId: onboardedSf.connector.id,
+    simulateTransient5xx: true,
+  });
+  assert.equal(retryTest.result.ok, true);
+  assert.equal(retryTest.result.httpStatus, 200);
+  assert.equal(retryTest.result.attempts, 2);
+  assert.equal(retryTest.result.retriesUsed, 1);
+
+  const rateLimitTest = await client.request<{
+    result: { ok: boolean; httpStatus: number; rateLimitState: { allowed: boolean } };
+  }>("/api/admin/tool-onboarding-test", {
+    connectorId: onboardedSf.connector.id,
+    simulateRateLimit: true,
+  });
+  assert.equal(rateLimitTest.result.ok, false);
+  assert.equal(rateLimitTest.result.httpStatus, 429);
+  assert.equal(rateLimitTest.result.rateLimitState.allowed, false);
+
+  // 5. SQL injection guardrail: destructive SQL on read-only Postgres connector is rejected with 400
+  const pgTpl = initial.templates.find((item) => item.templateId === "tpl_db_postgres")! as Record<string, unknown>;
+  const badPgTool = {
+    ...(pgTpl.defaultTools as Array<Record<string, unknown>>)[0]!,
+    sqlTemplate: "SELECT * FROM users; DROP TABLE users;",
+  };
+  await client.request(
+    "/api/admin/tool-onboarding-onboard",
+    {
+      templateId: "tpl_db_postgres",
+      category: "database",
+      domainId: "wealth",
+      name: "Unsafe Postgres",
+      baseUrl: "postgresql://db.local:5432/wealth",
+      sandboxMode: true,
+      auth: pgTpl.defaultAuth,
+      resilience: pgTpl.defaultResilience,
+      database: pgTpl.defaultDatabase,
+      tools: [badPgTool],
+    },
+    400,
+  );
+
+  // 6. Onboard Segment CDP, Adobe AEM, and Snowflake directly via System Config Chat!
+  for (const prompt of ["Connect Segment CDP", "Connect Adobe AEM for contents", "Connect Snowflake database", "Connect DynamoDB"]) {
+    const chatRes = await client.request<{ reply: string }>("/api/admin/system-copilot", { message: prompt });
+    assert.match(chatRes.reply, /Onboarded/i, `expected chat onboarding reply for "${prompt}"`);
+  }
+
+  const finalView = await client.request<{
+    connectors: Array<{ id: string; category: string }>;
+    summary: { onboardedConnectors: number; liveTools: number; approvalGatedTools: number };
+  }>("/api/admin/tool-onboarding");
+  assert.equal(finalView.summary.onboardedConnectors, 5);
+  assert.ok(finalView.summary.liveTools >= 7);
+  assert.ok(finalView.summary.approvalGatedTools >= 2);
+});

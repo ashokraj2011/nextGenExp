@@ -14,6 +14,7 @@ export const systemConfigKindSchema = z.enum([
   "rbac_policy",
   "auth_mode",
   "secret_ref",
+  "tool_connector",
 ]);
 export type SystemConfigKind = z.infer<typeof systemConfigKindSchema>;
 

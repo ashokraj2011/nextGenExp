@@ -31,6 +31,12 @@ import {
 } from "../../../packages/contracts/identity-vault";
 import type { IdentityRbacService } from "../identity-rbac";
 import type { SecretVault } from "../secret-vault";
+import { parseConnectorSource, type ToolOnboardingService } from "../tool-onboarding";
+import {
+  onboardConnectorInputSchema,
+  parseConnectorSourceInputSchema,
+  testConnectorInputSchema,
+} from "../../../packages/contracts/tool-onboarding";
 import {
   buildCapabilityLineageView,
   decideGovernedApproval,
@@ -217,6 +223,7 @@ export interface AdminStudioRouteDeps {
   verticalFactory: VerticalPackStore;
   piiFirewall: PiiFirewallStore;
   sphotonCatalog: SphotonCatalogService;
+  toolOnboarding?: ToolOnboardingService;
   now: () => number;
   json: (res: ServerResponse, data: unknown, status?: number) => void;
   body: <S extends z.ZodTypeAny>(req: IncomingMessage, schema: S, limit?: number) => Promise<z.output<S>>;
@@ -235,7 +242,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
     approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
-    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, now, json, body,
+    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
   } = deps;
@@ -1083,6 +1090,59 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     json(res, { deleted, view: identityRbac.view() });
     return true;
   }
+  if (id === "tool-onboarding" && method === "GET" && toolOnboarding) {
+    json(res, toolOnboarding.view());
+    return true;
+  }
+  if (id === "tool-onboarding-parse" && method === "POST" && toolOnboarding) {
+    const input = await body(req, parseConnectorSourceInputSchema, 140 * 1024);
+    try {
+      json(res, { draft: parseConnectorSource(input) });
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "onboarding_parse_error", err instanceof Error ? err.message : "Could not parse API specification.");
+    }
+  }
+  if (id === "tool-onboarding-test" && method === "POST" && toolOnboarding) {
+    const input = await body(req, testConnectorInputSchema, 64 * 1024);
+    try {
+      const result = await toolOnboarding.testConnector(input);
+      json(res, { result, view: toolOnboarding.view() });
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "onboarding_test_error", err instanceof Error ? err.message : "Could not test connector.");
+    }
+  }
+  if (id === "tool-onboarding-onboard" && method === "POST" && toolOnboarding) {
+    const input = await body(req, onboardConnectorInputSchema, 64 * 1024);
+    try {
+      const connector = toolOnboarding.onboard(input, requireOperator());
+      json(res, { connector, view: toolOnboarding.view() }, 201);
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "onboarding_error", err instanceof Error ? err.message : "Could not onboard connector.");
+    }
+  }
+  if (id === "tool-onboarding-delete" && method === "POST" && toolOnboarding) {
+    const { connectorId, domainId } = await body(
+      req,
+      z.object({ connectorId: z.string().trim().min(1).max(80), domainId: domainPackIdSchema.default("wealth") }).strict(),
+      4 * 1024,
+    );
+    const deleted = toolOnboarding.deleteConnector(connectorId, domainId, requireOperator());
+    json(res, { deleted, view: toolOnboarding.view() });
+    return true;
+  }
+  if (id === "tool-onboarding-reset-circuit" && method === "POST" && toolOnboarding) {
+    const { connectorId } = await body(
+      req,
+      z.object({ connectorId: z.string().trim().min(1).max(80) }).strict(),
+      4 * 1024,
+    );
+    const reset = toolOnboarding.resetCircuit(connectorId);
+    json(res, { ...reset, view: toolOnboarding.view() });
+    return true;
+  }
   if (id === "system-copilot" && method === "POST") {
     const { message } = await body(req, systemCopilotRequestSchema, 16 * 1024);
     try {
@@ -1103,6 +1163,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
           opsStore,
           salesStore,
           writeAudit,
+          toolOnboarding,
           origin,
           gateway,
           dataDir,

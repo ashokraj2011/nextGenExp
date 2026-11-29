@@ -836,4 +836,28 @@ export const api = {
   telemetry: () => request<import("../../packages/contracts/telemetry").TelemetryView>("/api/admin/telemetry"),
   exportOtlpTelemetry: () => request<Record<string, unknown>>("/api/admin/telemetry/export"),
   resetTelemetry: () => request<import("../../packages/contracts/telemetry").TelemetryView>("/api/admin/telemetry/reset", {}),
+  toolOnboardingView: () =>
+    request<import("../../packages/contracts/tool-onboarding").ToolOnboardingView>("/api/admin/tool-onboarding"),
+  toolOnboardingParse: (input: import("../../packages/contracts/tool-onboarding").ParseConnectorSourceInput) =>
+    request<{ draft: import("../../packages/contracts/tool-onboarding").OnboardConnectorInput }>("/api/admin/tool-onboarding-parse", input),
+  toolOnboardingTest: (input: import("../../packages/contracts/tool-onboarding").TestConnectorInput) =>
+    request<{
+      result: import("../../packages/contracts/tool-onboarding").TestConnectorResult;
+      view: import("../../packages/contracts/tool-onboarding").ToolOnboardingView;
+    }>("/api/admin/tool-onboarding-test", input),
+  toolOnboardingOnboard: (input: import("../../packages/contracts/tool-onboarding").OnboardConnectorInput) =>
+    request<{
+      connector: import("../../packages/contracts/tool-onboarding").OnboardedConnectorRecord;
+      view: import("../../packages/contracts/tool-onboarding").ToolOnboardingView;
+    }>("/api/admin/tool-onboarding-onboard", input),
+  toolOnboardingDelete: (connectorId: string, domainId: DomainPackId) =>
+    request<{ deleted: boolean; view: import("../../packages/contracts/tool-onboarding").ToolOnboardingView }>(
+      "/api/admin/tool-onboarding-delete",
+      { connectorId, domainId },
+    ),
+  toolOnboardingResetCircuit: (connectorId: string) =>
+    request<{ ok: boolean; connectorId: string; circuitState: "closed"; view: import("../../packages/contracts/tool-onboarding").ToolOnboardingView }>(
+      "/api/admin/tool-onboarding-reset-circuit",
+      { connectorId },
+    ),
 };

@@ -107,6 +107,7 @@ import { SelfServicePznStore } from "./self-service-pzn-store";
 import { IntegrationTaskError, IntegrationTaskService, IntegrationTaskStore, setIntegrationSecretResolver } from "./integration-tasks";
 import { SecretVault } from "./secret-vault";
 import { IdentityRbacService } from "./identity-rbac";
+import { ToolOnboardingService } from "./tool-onboarding";
 import { createDemoMcpServer } from "./integration-mcp";
 import { draftValidateRequestSchema, integrationCopilotRequestSchema, integrationMcpDiscoverRequestSchema, runTaskRequestSchema } from "../../packages/contracts/integration-task";
 import { runIntegrationCopilot } from "./integration-copilot";
@@ -511,6 +512,13 @@ export async function startApp(options: Options) {
     systemConfig,
   });
   runtime?.setSmassBridge(sphotonCatalog);
+  const toolOnboarding = new ToolOnboardingService({
+    systemConfig,
+    secretVault,
+    integrationTasks,
+    sphotonCatalog,
+    now,
+  });
   workflowEngine.setIntegrationService(integrationService);
   const gatewayView = () => gatewayConfig.view(options.gateway, Boolean(options.onGatewayActivated), options.launchGatewaySource);
   const restartGateway = () => {
@@ -1222,7 +1230,7 @@ export async function startApp(options: Options) {
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
       omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
-      verticalFactory, piiFirewall, sphotonCatalog, now, json, body, requireOperator, requireChatDomain,
+      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
     })) return;
     if (resource === "approvals" && id === "callback" && !operation && (method === "GET" || method === "POST")) {

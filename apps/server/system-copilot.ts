@@ -39,6 +39,7 @@ import type { SalesDealStore } from "./sales-store";
 import type { SecretVault } from "./secret-vault";
 import type { SphotonCatalogService } from "./sphoton-catalog";
 import type { SystemConfigStore } from "./system-config-store";
+import type { ToolOnboardingService } from "./tool-onboarding";
 import type { WriteAuditStore } from "./write-audit";
 
 export interface SystemCopilotDeps {
@@ -56,6 +57,7 @@ export interface SystemCopilotDeps {
   opsStore?: OpsIncidentStore;
   salesStore?: SalesDealStore;
   writeAudit?: WriteAuditStore;
+  toolOnboarding?: ToolOnboardingService;
   origin?: string;
   gateway?: GatewaySettings | null;
   dataDir?: string;
@@ -238,6 +240,45 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
       cards: [commandGuideCard()],
       suggestedPrompts: ["Show system catalog", "Show UX to data model to tools lineage", "Show identity and vault"],
     };
+  }
+
+  // 0a. Pre-Built Tool & Connector Onboarding via chat (REST APIs, Postgres/DynamoDB/Snowflake, Salesforce 360, Segment CDP, Adobe AEM)
+  if (deps.toolOnboarding && /\b(onboard|connect|setup|set\s+up|add)\b/.test(lower) && /\b(salesforce|sf360|segment|cdp|adobe|aem|postgres|postgresql|dynamodb|snowflake|rest\s*api)\b/.test(lower)) {
+    const keyword = /salesforce|sf360/.test(lower) ? "tpl_salesforce_360"
+      : /segment|cdp/.test(lower) ? "tpl_segment_cdp"
+        : /adobe|aem/.test(lower) ? "tpl_adobe_aem"
+          : /snowflake/.test(lower) ? "tpl_db_snowflake"
+            : /dynamodb/.test(lower) ? "tpl_db_dynamodb"
+              : /postgres/.test(lower) ? "tpl_db_postgres"
+                : "tpl_rest_api";
+    const tpl = deps.toolOnboarding.findTemplate(keyword);
+    if (tpl) {
+      const domainOverride = /\bin\s+(wealth|it_ops|sales_revops)\b/i.exec(message)?.[1]?.toLowerCase() as DomainPackId | undefined;
+      const record = deps.toolOnboarding.onboard(
+        {
+          templateId: tpl.templateId,
+          category: tpl.category,
+          domainId: domainOverride ?? tpl.defaultDomainId,
+          name: tpl.name,
+          description: tpl.description,
+          baseUrl: tpl.defaultBaseUrl,
+          sandboxMode: true,
+          auth: tpl.defaultAuth,
+          resilience: tpl.defaultResilience,
+          ...(tpl.defaultDatabase ? { database: tpl.defaultDatabase } : {}),
+          tools: tpl.defaultTools,
+          autoPublishSmassModel: true,
+          autoExposeSphotonFields: true,
+        },
+        operatorName,
+      );
+      const updated = systemConfig.list();
+      return {
+        reply: `Onboarded **${record.name}** (\`${record.id}\`) into domain **\`${record.domainId}\`** with **${record.tools.length}** tool(s) (${record.tools.map((t) => `\`${t.toolRef}\``).join(", ")}), Vault auth (\`${record.auth.mode}\`), rate limit **${record.resilience.requestsPerMinute} rpm / ${record.resilience.maxRetries} retries**, and **${record.sphotonExposedCount}** verified fields exposed to \`sphoton\`.`,
+        cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "tool_connector" }],
+        suggestedPrompts: ["Connect Segment CDP", "Connect Adobe AEM", "Connect Snowflake", "Show system catalog"],
+      };
+    }
   }
 
   // 1. Pasted cURL command -> auto-import Integration + Task Contract into system_entities!

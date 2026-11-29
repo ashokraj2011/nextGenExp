@@ -39,6 +39,7 @@ const adminSections: readonly NavSection[] = [
     title: "Build",
     defaultOpen: true,
     items: [
+      { label: "Tool Onboarding", path: adminPaths.onboarding, Icon: Plug, keywords: "rest api postgres dynamodb snowflake salesforce 360 segment cdp adobe aem mcp connector oauth" },
       { label: "Tool setup", path: adminPaths.tools, Icon: Settings2, keywords: "connectors workflows mcp ccre" },
       { label: "Data Models", path: adminPaths.dataModels, Icon: Database, keywords: "smass vdm schema virtual" },
       { label: "sphoton UI Studio", path: adminPaths.builder, Icon: PanelsTopLeft, keywords: "widgets cards layout composer" },
