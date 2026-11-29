@@ -2314,6 +2314,68 @@
   transform: scale(0.985);
   transition-duration: 100ms;
 }
+
+/* Chat-driven Governed Edit Status Card */
+.editorial-thread .governed-edit-card {
+  margin-top: 10px;
+  padding: 13px 16px;
+  border-radius: var(--card-radius-outer);
+  background: var(--card-surface);
+  border: 1px solid var(--card-border-rest);
+  border-left: 3px solid var(--teal);
+  box-shadow: var(--card-shadow-rest);
+  display: grid;
+  gap: 8px;
+}
+.editorial-thread .governed-edit-card.is-pending {
+  border-left-color: #d97706;
+}
+.editorial-thread .governed-edit-card.is-denied {
+  border-left-color: #dc2626;
+}
+.editorial-thread .governed-edit-card.is-readonly {
+  border-left-color: #64748b;
+}
+.governed-edit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.governed-edit-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: .74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--teal-dark);
+}
+.governed-edit-card.is-pending .governed-edit-status { color: #b45309; }
+.governed-edit-card.is-denied .governed-edit-status { color: #b91c1c; }
+.governed-edit-card.is-readonly .governed-edit-status { color: var(--muted); }
+.governed-edit-value {
+  font-size: .76rem;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--card-border-rest);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+.governed-edit-summary {
+  margin: 0;
+  font-size: .88rem;
+  line-height: 1.45;
+  color: var(--ink);
+}
+.governed-edit-meta {
+  margin: 0;
+  font-size: .76rem;
+  color: var(--muted);
+}
 .editorial-thread .compare-column {
   background: var(--paper);
   border-color: var(--line);

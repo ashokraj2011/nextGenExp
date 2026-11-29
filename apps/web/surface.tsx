@@ -412,11 +412,13 @@ function FundingOptionsBlock({ methods }: FundingOptions) {
 }
 
 function ChatPortfolio(props: z.infer<typeof portfolioSnapshot.schema>) {
-  const { askPrompt } = useContext(ExperienceControls);
+  const { askPrompt, allowRuleCreation } = useContext(ExperienceControls);
   const { pendingPortfolio } = useContext(SurfaceActions);
   return <>
     <PortfolioSnapshotBlock {...props} onExploreAllocation={askPrompt} allowSimulation={pendingPortfolio || Boolean(askPrompt)} />
-    <InlineGovernedEditBar domainId="wealth" modelId="wealth.portfolio" uxSurfaceId="chat_wealth_portfolio" />
+    {allowRuleCreation && (
+      <InlineGovernedEditBar domainId="wealth" modelId="wealth.portfolio" uxSurfaceId="chat_wealth_portfolio" />
+    )}
   </>;
 }
 
@@ -540,10 +542,10 @@ function ContentBlock({ block, form, onAction }: {
         extraMonthlyCents={savingsOption?.extraMonthlyCents}
         onPreview={savingsOption && inlineAction ? () => inlineAction(savingsOption.actionId) : undefined}
         onExplorePrompt={controls.askPrompt} />}
-      {block.component === goalProgressCard.name && (
+      {controls.allowRuleCreation && block.component === goalProgressCard.name && (
         <InlineGovernedEditBar domainId="wealth" modelId="wealth.home_goal" uxSurfaceId="chat_wealth_goal" />
       )}
-      {block.component === "PznMetricSummary" && (
+      {controls.allowRuleCreation && block.component === "PznMetricSummary" && (
         <InlineGovernedEditBar domainId="wealth" modelId="wealth.balances" uxSurfaceId="chat_wealth_balances" />
       )}
       <CardSources sources={props.sources} disclosures={props.disclosures} />

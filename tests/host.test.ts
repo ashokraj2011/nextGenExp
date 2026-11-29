@@ -1486,6 +1486,31 @@ test("unmapped conversational turns surface Customer 360 pending items and past 
   assert.deepEqual(reloadedTurn?.contextualContinuity, turn.contextualContinuity);
 });
 
+test("chat-driven governed edits execute updatable fields via approval engine and block read-only balances", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { client } = f;
+
+  const chat = await client.conversation();
+
+  // 1. Read-only balance edit is blocked gracefully with alternatives
+  const blocked = await client.ask(chat.id, "Change my cash balance to $99,000");
+  assert.equal(blocked.turn.governedEdit?.status, "read_only_blocked");
+  assert.equal(blocked.turn.governedEdit?.fieldKey, "cashCents");
+  assert.ok((blocked.turn.governedEdit?.alternatives?.length ?? 0) >= 2);
+  assert.match(blocked.turn.experience?.intro ?? "", /read-only/i);
+
+  // 2. Updatable home goal monthly contribution routes cleanly through governed update / approval loop
+  const updated = await client.ask(chat.id, "Update my monthly savings contribution to $1,200");
+  assert.ok(updated.turn.governedEdit, "expected governedEdit result on conversational update");
+  assert.ok(
+    updated.turn.governedEdit.status === "executed" || updated.turn.governedEdit.status === "pending_approval",
+    `unexpected status: ${updated.turn.governedEdit.status}`,
+  );
+  assert.equal(updated.turn.governedEdit.fieldKey, "monthlyContributionCents");
+  assert.equal(updated.turn.governedEdit.requestedValueLabel, "$1,200/mo");
+});
+
 test("retirement is inferred for age and job-transition follow-ups to an established retirement goal", async (t) => {
   const f = await fixture();
   t.after(() => f.close());

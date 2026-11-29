@@ -155,6 +155,19 @@ export type ContextualContinuityCard = {
   /** Quick "looking for something else?" options. */
   somethingElse: ContextualContinuityItem[];
 };
+export type ChatGovernedEditResult = {
+  status: "executed" | "pending_approval" | "read_only_blocked";
+  modelId: string;
+  fieldKey: string;
+  fieldLabel: string;
+  requestedValueLabel: string;
+  summary: string;
+  approvalId?: string;
+  approverName?: string;
+  approverRole?: string;
+  slaDeadlineAt?: string;
+  alternatives?: Array<{ label: string; prompt: string }>;
+};
 export type TurnView = {
   id: string;
   conversationId: string;
@@ -175,6 +188,8 @@ export type TurnView = {
   nextBestAction?: NextBestActionCard;
   /** Customer 360 + past-interaction continuity suggestions for unmapped / small-talk turns. */
   contextualContinuity?: ContextualContinuityCard;
+  /** Chat-driven governed edit outcome (direct update, live approval status, or read-only guardrail). */
+  governedEdit?: ChatGovernedEditResult;
   /** Read-only, verified account surface published while recommendations are pending. */
   previewExperience?: DisplayExperience;
   experience?: DisplayExperience;

@@ -5,11 +5,12 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import {
-  ArrowUpRight, BookOpenText, Check, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, MapPin,
-  PanelRightOpen, Pin, RotateCcw, Sparkles, ThumbsDown, ThumbsUp, X,
+  ArrowUpRight, BookOpenText, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, Lock, MapPin,
+  PanelRightOpen, Pin, RotateCcw, Sparkles, ThumbsDown, ThumbsUp, X, XCircle,
 } from "lucide-react";
 import {
   progressLabels,
+  type ChatGovernedEditResult,
   type ContextualContinuityCard,
   type NextBestActionCard,
   type SurfaceArbitrationTrace,
@@ -237,7 +238,7 @@ export function NbaCompanionCard({ nba, personaId, disabled, arbitratedBySphoton
   if (dismissed) {
     return (
       <p className="nba-dismissed-note" role="status">
-        Dismissed via sphoton surface policy — we&rsquo;ll auto-promote the next eligible recommendation on your next turn.
+        Dismissed — we&rsquo;ll show your next relevant recommendation on your next turn.
       </p>
     );
   }
@@ -436,6 +437,120 @@ export function ContextualContinuitySection({
   );
 }
 
+export function ChatGovernedEditCard({
+  edit,
+  disabled,
+  onRunPrompt,
+}: {
+  edit: ChatGovernedEditResult;
+  disabled: boolean;
+  onRunPrompt: (prompt: string) => void;
+}) {
+  const { mounted, visible, liveMotion } = useCardEntrance();
+  const [liveStatus, setLiveStatus] = useState<string>(edit.status);
+  const [liveSummary, setLiveSummary] = useState<string>(edit.summary);
+  const [decidedBy, setDecidedBy] = useState<string | undefined>(undefined);
+  const [comment, setComment] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!edit.approvalId || liveStatus === "executed" || liveStatus === "denied") return;
+    const es = new EventSource(`/api/chat-approvals-stream?approvalId=${encodeURIComponent(edit.approvalId)}`);
+    const onUpdate = (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse(String(ev.data)) as {
+          status?: string;
+          decidedBy?: string;
+          comment?: string;
+        };
+        if (data.status === "executed" || data.status === "approved") {
+          setLiveStatus("executed");
+          setDecidedBy(data.decidedBy);
+          setComment(data.comment);
+          setLiveSummary(`Approved and applied: ${edit.fieldLabel} updated to ${edit.requestedValueLabel}.`);
+        } else if (data.status === "denied") {
+          setLiveStatus("denied");
+          setDecidedBy(data.decidedBy);
+          setComment(data.comment);
+          setLiveSummary(`Request declined${data.comment ? `: ${data.comment}` : "."}`);
+        }
+      } catch { /* ignore malformed event */ }
+    };
+    es.addEventListener("approval_update", onUpdate as EventListener);
+    return () => {
+      es.removeEventListener("approval_update", onUpdate as EventListener);
+      es.close();
+    };
+  }, [edit.approvalId, edit.fieldLabel, edit.requestedValueLabel, liveStatus]);
+
+  if (!mounted) return null;
+  const motionClass = liveMotion ? " card-motion-enter" + (visible ? " is-visible" : "") : "";
+  const tone = liveStatus === "executed"
+    ? "is-approved"
+    : liveStatus === "denied"
+      ? "is-denied"
+      : liveStatus === "read_only_blocked"
+        ? "is-readonly"
+        : "is-pending";
+
+  const statusLabel = liveStatus === "executed"
+    ? "Updated"
+    : liveStatus === "denied"
+      ? "Declined"
+      : liveStatus === "read_only_blocked"
+        ? "Read-only field"
+        : "Pending review";
+
+  const StatusIcon = liveStatus === "executed"
+    ? CheckCircle2
+    : liveStatus === "denied"
+      ? XCircle
+      : liveStatus === "read_only_blocked"
+        ? Lock
+        : Clock;
+
+  return (
+    <section
+      className={`content-card governed-edit-card ${tone}${motionClass}`}
+      aria-label={`Change request status: ${statusLabel}`}
+    >
+      <div className="governed-edit-head">
+        <span className="governed-edit-status">
+          <StatusIcon size={14} aria-hidden="true" />
+          {statusLabel}
+        </span>
+        <span className="governed-edit-value">{edit.fieldLabel} · {edit.requestedValueLabel}</span>
+      </div>
+      <p className="governed-edit-summary">{liveSummary}</p>
+      {liveStatus === "pending_approval" && edit.slaDeadlineAt && (
+        <p className="governed-edit-meta">
+          Live updates active · Target review by {new Date(edit.slaDeadlineAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+        </p>
+      )}
+      {decidedBy && (
+        <p className="governed-edit-meta">
+          Reviewed by {decidedBy}{comment ? ` — “${comment}”` : ""}
+        </p>
+      )}
+      {edit.alternatives && edit.alternatives.length > 0 && (
+        <div className="continuity-else-chips">
+          {edit.alternatives.map((alt, idx) => (
+            <button
+              key={alt.label}
+              type="button"
+              className={"continuity-chip" + (liveMotion ? " card-stagger-item" + (visible ? " is-visible" : "") : "")}
+              style={liveMotion ? staggerIndexStyle(idx) : undefined}
+              disabled={disabled}
+              onClick={() => onRunPrompt(alt.prompt)}
+            >
+              {alt.label}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SurfaceArbitrationDrawer({ trace, dismissedNbaId }: {
   trace: SurfaceArbitrationTrace;
   dismissedNbaId?: string;
@@ -559,7 +674,7 @@ export function AssistantMessage() {
       nba={turn.nextBestAction}
       personaId={activeProfile?.personaId}
       disabled={pending}
-      arbitratedBySphoton={Boolean(arb)}
+      arbitratedBySphoton={false}
       onRunPrompt={runPrompt}
       onPreviewFunding={previewFunding}
       onDismissed={(id) => setDismissedNbaId(id)}
@@ -572,6 +687,13 @@ export function AssistantMessage() {
       onRunPrompt={runPrompt}
       onPreviewFunding={previewFunding}
       onSelectConversation={selectConversation}
+    />
+  );
+  const governedEditCard = !adminChat && turn.status === "completed" && turn.governedEdit && (
+    <ChatGovernedEditCard
+      edit={turn.governedEdit}
+      disabled={pending}
+      onRunPrompt={runPrompt}
     />
   );
 
@@ -621,6 +743,7 @@ export function AssistantMessage() {
               {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
               {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
               {!recommendation && companion}
+              {governedEditCard}
               {continuityCard}
             </LiveCardHandoffContext.Provider>
           </LiveReplyContext.Provider>
@@ -662,7 +785,7 @@ export function AssistantMessage() {
                     })()}
                   </>
                 )}
-                {arb && (
+                {adminChat && arb && (
                   <button
                     type="button"
                     className={"reply-canvas-btn sphoton-arb-pill" + (arbOpen ? " is-active" : "")}
@@ -696,7 +819,7 @@ export function AssistantMessage() {
               </div>
             </footer>
           )}
-          {arb && arbOpen && <SurfaceArbitrationDrawer trace={arb} dismissedNbaId={dismissedNbaId} />}
+          {adminChat && arb && arbOpen && <SurfaceArbitrationDrawer trace={arb} dismissedNbaId={dismissedNbaId} />}
         </div>
       </div>
     </MessagePrimitive.Root>

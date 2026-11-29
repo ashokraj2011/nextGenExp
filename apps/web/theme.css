@@ -431,11 +431,14 @@
 
 :root[data-theme="dark"] .editorial-thread .nba-companion-card,
 :root[data-theme="dark"] .editorial-thread .contextual-continuity-card,
+:root[data-theme="dark"] .editorial-thread .governed-edit-card,
 :root[data-theme="dark"] .suggested-next-step {
   background: var(--card-surface);
   border-color: var(--card-border-rest);
   box-shadow: var(--card-shadow-rest);
 }
+:root[data-theme="dark"] .editorial-thread .governed-edit-card.is-pending .governed-edit-status { color: #fbbf24; }
+:root[data-theme="dark"] .editorial-thread .governed-edit-card.is-denied .governed-edit-status { color: #f87171; }
 :root[data-theme="dark"] .editorial-thread .nba-companion-card {
   border-top-color: var(--teal);
 }

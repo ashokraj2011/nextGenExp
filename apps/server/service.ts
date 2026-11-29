@@ -78,6 +78,10 @@ import { PznChatHistory, resolveClarificationReply } from "./chat-history";
 import { collectCrossThreadStatus, isThreadStatusPrompt, runThreadStatusHarness } from "./thread-status";
 import { CustomerGoalStore, isGoalSetupPrompt } from "./goal-store";
 import { buildContextualContinuity } from "./contextual-continuity";
+import { detectChatGovernedEdit, runChatGovernedEdit } from "./chat-governed-edit";
+import type { SystemConfigStore } from "./system-config-store";
+import type { WriteAuditStore } from "./write-audit";
+import type { ApprovalDispatcher } from "./approval-dispatcher";
 import { buildHardshipSupportCanvas, isHardshipLifeEvent, isStandaloneHardshipPrompt } from "./response-personalizer";
 import { handleAttachedDocumentTurn } from "./domains/document-action-handler";
 import { runEmpathyAssessmentPipeline } from "./domains/empathy-pipeline";
@@ -179,6 +183,9 @@ export class ExperienceService {
       piiFirewall?: PiiFirewallStore;
       goalStore?: CustomerGoalStore;
       sphotonCatalog?: SphotonCatalogService;
+      systemConfig?: SystemConfigStore;
+      writeAudit?: WriteAuditStore;
+      approvalDispatcher?: ApprovalDispatcher;
       onTradeSettle?: (principalId: string) => SettlementCallback;
     },
   ) {
@@ -652,6 +659,44 @@ export class ExperienceService {
         stage = "workflow";
         if (!await this.runCustomerWorkflow(runtime, current(), launch, signal)) throw new TurnFailure("workflow_unavailable");
         return;
+      }
+      if (
+        domain === "wealth"
+        && !initial.workflow
+        && !workspaceContext
+        && domainTools?.approvalStore
+        && domainTools?.systemConfig
+        && domainTools?.writeAudit
+      ) {
+        const conv = this.store.conversation(initial.scope.conversationId, initial.scope.principalId);
+        if (conv.audience !== "admin") {
+          const detectedEdit = detectChatGovernedEdit(initial.public.message);
+          if (detectedEdit) {
+            const now = this.now();
+            const persona = findProfileById(conv.personaId);
+            const editOutcome = runChatGovernedEdit({
+              detected: detectedEdit,
+              personaId: conv.personaId,
+              actorName: initial.operatorName ?? persona?.displayName,
+              message: initial.public.message,
+              deps: {
+                approvalStore: domainTools.approvalStore,
+                systemConfig: domainTools.systemConfig,
+                opsStore: domainTools.opsStore,
+                salesStore: domainTools.salesStore,
+                writeAudit: domainTools.writeAudit,
+                dispatcher: domainTools.approvalDispatcher,
+              },
+            });
+            const result = compileChatReply(editOutcome.replyText, "reply", now + DECISION_TTL);
+            this.store.update(id, (row) => {
+              row.public.actionMode = "verified_experience";
+              row.public.governedEdit = editOutcome.result;
+            });
+            this.store.finish(id, { type: "completed", result }, now);
+            return;
+          }
+        }
       }
       if (goalTurn && !hasAttachedDocumentBlock(initial.public.message)) {
         stage = "experience";

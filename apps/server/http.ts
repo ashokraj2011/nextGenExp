@@ -564,7 +564,7 @@ export async function startApp(options: Options) {
     isTenantAdmin: membership.isTenantAdmin,
     gateway: options.gateway, dataDir: options.dataDir, customer360, profileStore, portfolioSnapshots, goalProgressProvider,
     opsStore, salesStore, connectorStore, approvalStore, tradeStore, actionFlowStore, workflowEngine, knowledgeBase, widgetLibraries, piiFirewall,
-    goalStore, integrationService, sphotonCatalog, onTradeSettle: makeTradeSettler,
+    goalStore, integrationService, sphotonCatalog, systemConfig, writeAudit, approvalDispatcher, onTradeSettle: makeTradeSettler,
     mayReviewApproval: (actor, record) => publicationReviews.mayReview(actor, record),
   });
 
