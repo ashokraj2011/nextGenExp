@@ -72,7 +72,10 @@ export function Composer({
       })
       .catch(() => { /* keep fallback defaults */ });
     const audience = adminChat ? "operator" : "customer";
-    fetch(`/api/agents?audience=${encodeURIComponent(audience)}`)
+    const activeDomain = domainPack?.id ?? "wealth";
+    const agentParams = new URLSearchParams({ audience });
+    if (!adminChat) agentParams.set("domain", activeDomain);
+    fetch(`/api/agents?${agentParams.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { agents?: PublicAgentCatalogItem[] } | null) => {
         if (active && Array.isArray(data?.agents)) {
@@ -241,7 +244,12 @@ export function Composer({
       )}
       {pending && !running && !activeNotice && <div className="submit-status" role="status">Sending…</div>}
       <div className="composer-slash-wrap">
-      <AgentMentionMenu agents={matchedAgents} activeIndex={mentionIndex} onPick={pickAgentMention} />
+      <AgentMentionMenu
+        agents={matchedAgents}
+        activeIndex={mentionIndex}
+        domainLabel={adminChat ? "All Domains" : (domainPack?.label ?? "Wealth Advisory")}
+        onPick={pickAgentMention}
+      />
       <SlashCommandMenu commands={slashCommands} activeIndex={slashIndex} onPick={runSlashCommand} />
       <form
         className={"composer" + (dragOver ? " is-drag-over" : "") + (attachments.length ? " has-attachments" : "")}

@@ -1950,22 +1950,30 @@ test("Saved @Agents Studio & Chat @mention routing: starter specialists, RBAC vi
   t.after(() => app.close());
   const client = await testClient(app.url);
 
-  // 1. Admin Studio exposes all 5 starter agents; customer catalog hides operator-only @ops-triage
+  // 1. Admin Studio exposes all 8 domain-scoped starter agents; wealth customer catalog shows ONLY wealth customer-facing specialists
   const studio = await client.request<{
-    agents: Array<{ id: string; handle: string; audiences: string[] }>;
+    agents: Array<{ id: string; handle: string; domainId: string; audiences: string[] }>;
     summary: { totalAgents: number; customerFacingAgents: number };
   }>("/api/admin/agents");
-  assert.equal(studio.summary.totalAgents, 5);
+  assert.equal(studio.summary.totalAgents, 8);
   const handles = new Set(studio.agents.map((a) => a.handle));
-  for (const h of ["wealth-coach", "crm-advisor", "sql-analyst", "aem-content", "ops-triage"]) {
+  for (const h of ["wealth-coach", "portfolio-analyst", "recommendations", "retirement-guide", "sql-analyst", "aem-content", "crm-advisor", "ops-triage"]) {
     assert.ok(handles.has(h), `missing starter agent @${h}`);
   }
 
-  const customerCatalog = await client.request<{ agents: Array<{ handle: string }> }>("/api/agents?audience=customer");
-  const custHandles = new Set(customerCatalog.agents.map((a) => a.handle));
-  assert.ok(custHandles.has("wealth-coach"));
-  assert.ok(custHandles.has("sql-analyst"));
-  assert.equal(custHandles.has("ops-triage"), false, "operator-only @ops-triage must be hidden from customer catalog");
+  const wealthCatalog = await client.request<{ agents: Array<{ handle: string; domainId: string }> }>("/api/agents?audience=customer&domain=wealth");
+  const wealthHandles = new Set(wealthCatalog.agents.map((a) => a.handle));
+  for (const expected of ["wealth-coach", "portfolio-analyst", "recommendations", "retirement-guide"]) {
+    assert.ok(wealthHandles.has(expected), `wealth customer should see @${expected}`);
+  }
+  assert.equal(wealthHandles.has("crm-advisor"), false, "sales_revops @crm-advisor must not leak into wealth customer chat");
+  assert.equal(wealthHandles.has("ops-triage"), false, "it_ops @ops-triage must not leak into wealth customer chat");
+  assert.equal(wealthHandles.has("sql-analyst"), false, "operator-only @sql-analyst must be hidden from retail customers");
+  assert.equal(wealthHandles.has("aem-content"), false, "operator-only @aem-content must be hidden from retail customers");
+
+  const revopsCatalog = await client.request<{ agents: Array<{ handle: string }> }>("/api/agents?audience=customer&domain=sales_revops");
+  assert.ok(revopsCatalog.agents.some((a) => a.handle === "crm-advisor"));
+  assert.equal(revopsCatalog.agents.some((a) => a.handle === "wealth-coach"), false);
 
   // 2. Create a custom saved @agent via Admin API
   const created = await client.request<{
@@ -1990,42 +1998,55 @@ test("Saved @Agents Studio & Chat @mention routing: starter specialists, RBAC vi
     201,
   );
   assert.equal(created.agent.handle, "sector-scout");
-  assert.equal(created.view.summary.totalAgents, 6);
+  assert.equal(created.view.summary.totalAgents, 9);
 
-  // 3. Test @sql-analyst read query + read-only write guardrail via /api/admin/agents-test
+  // 3. Test @portfolio-analyst read query + read-only write guardrail via /api/admin/agents-test
   const readTest = await client.request<{
     ok: boolean;
     replyText: string;
     invokedAgent: { handle: string; toolsUsed: string[]; verifiedFacts: Array<{ label: string; value: string }> };
   }>("/api/admin/agents-test", {
-    agentId: "sql-analyst",
+    agentId: "portfolio-analyst",
     prompt: "Break down my portfolio and sector exposure",
     personaId: "demo-learner",
     audience: "customer",
   });
   assert.equal(readTest.ok, true);
-  assert.equal(readTest.invokedAgent.handle, "sql-analyst");
+  assert.equal(readTest.invokedAgent.handle, "portfolio-analyst");
   assert.ok(readTest.invokedAgent.toolsUsed.includes("portfolio.snapshot.read@1.0.0"));
   assert.ok(readTest.invokedAgent.verifiedFacts.length >= 3);
+
+  // Test @recommendations specialist returns verified priority recommendations
+  const recTest = await client.request<{
+    ok: boolean;
+    invokedAgent: { handle: string; toolsUsed: string[]; verifiedFacts: Array<{ label: string; value: string }> };
+  }>("/api/admin/agents-test", {
+    agentId: "recommendations",
+    prompt: "What are my top recommended actions right now?",
+    personaId: "demo-learner",
+    audience: "customer",
+  });
+  assert.equal(recTest.ok, true);
+  assert.ok(recTest.invokedAgent.toolsUsed.includes("recommendation.evaluate.read@1.0.0"));
 
   const blockedWriteTest = await client.request<{
     ok: boolean;
     invokedAgent: { handle: string; blockedWriteNotice?: string };
   }>("/api/admin/agents-test", {
-    agentId: "sql-analyst",
+    agentId: "portfolio-analyst",
     prompt: "Change my monthly savings to $2,500",
     personaId: "demo-learner",
     audience: "customer",
   });
   assert.ok(blockedWriteTest.invokedAgent.blockedWriteNotice, "read-only agent must block write attempts");
 
-  // 4. RBAC check: customer invoking operator-only @ops-triage is denied cleanly
+  // 4. RBAC check: customer invoking operator-only @sql-analyst is denied cleanly
   const deniedRbac = await client.request<{
     ok: boolean;
     invokedAgent: { accessDeniedNotice?: string };
   }>("/api/admin/agents-test", {
-    agentId: "ops-triage",
-    prompt: "Show open P1 incidents",
+    agentId: "sql-analyst",
+    prompt: "Query holdings table",
     personaId: "demo-learner",
     audience: "customer",
   });

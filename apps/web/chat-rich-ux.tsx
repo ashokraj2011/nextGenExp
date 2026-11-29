@@ -109,16 +109,17 @@ export function matchAgentMentions(draft: string, agents: readonly PublicAgentCa
   );
 }
 
-export function AgentMentionMenu({ agents, activeIndex, onPick }: {
+export function AgentMentionMenu({ agents, activeIndex, domainLabel, onPick }: {
   agents: PublicAgentCatalogItem[];
   activeIndex: number;
+  domainLabel?: string;
   onPick: (agent: PublicAgentCatalogItem) => void;
 }) {
   if (!agents.length) return null;
   return (
     <div className="slash-menu agent-mention-menu" role="listbox" aria-label="Saved specialist @agents">
       <div className="slash-menu-head">
-        <span>Saved @Agents ({agents.length})</span>
+        <span>{domainLabel ? `${domainLabel} @Agents` : "Saved @Agents"} ({agents.length})</span>
         <span className="slash-menu-kbd">
           <kbd>↑↓</kbd> <kbd>↵</kbd> select · <kbd>Esc</kbd>
         </span>

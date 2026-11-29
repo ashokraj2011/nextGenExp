@@ -87,6 +87,7 @@ export function AgentStudio() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [domainFilter, setDomainFilter] = useState<"all" | DomainPackId>("all");
   const [draft, setDraft] = useState<SaveAgentInput | null>(null);
   const [startersText, setStartersText] = useState("");
   const [testPrompt, setTestPrompt] = useState("Summarize my verified portfolio and top sector exposure");
@@ -533,12 +534,32 @@ export function AgentStudio() {
       {/* Saved Agents Catalog Grid */}
       <section className="agent-section" aria-label="Saved agents catalog">
         <div className="agent-section-head">
-          <h2>Active Saved @Agents ({view?.agents.length ?? 0})</h2>
-          <span className="agent-section-hint">Type <code>@</code> in Customer or Admin Chat to invoke any specialist</span>
+          <h2>Active Saved @Agents ({(view?.agents ?? []).filter((a) => domainFilter === "all" || a.domainId === domainFilter).length})</h2>
+          <div className="agent-chip-row" role="tablist" aria-label="Filter agents by domain">
+            {([
+              { id: "all", label: "All Domains" },
+              { id: "wealth", label: "Wealth Advisory" },
+              { id: "sales_revops", label: "Sales & RevOps" },
+              { id: "it_ops", label: "IT Ops & SRE" },
+            ] as const).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={domainFilter === tab.id}
+                className={"agent-select-chip" + (domainFilter === tab.id ? " is-selected" : "")}
+                onClick={() => setDomainFilter(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="agent-grid">
-          {(view?.agents ?? []).map((agent) => (
+          {(view?.agents ?? [])
+            .filter((a) => domainFilter === "all" || a.domainId === domainFilter)
+            .map((agent) => (
             <article key={agent.id} className="agent-card">
               <div className="agent-card-top">
                 <div className="agent-card-id">

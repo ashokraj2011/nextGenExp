@@ -676,6 +676,7 @@ export class ExperienceService {
               prompt: mention.prompt,
               personaId: conv.personaId,
               audience,
+              conversationDomainId: conv.domainId,
               actorName: initial.operatorName ?? persona?.displayName,
             });
             const now = this.now();

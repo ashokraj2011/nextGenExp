@@ -41,6 +41,8 @@ export const AVAILABLE_AGENT_TOOLS: AgentStudioView["availableTools"] = [
   { toolRef: "holdings.sectors.read@1.0.0", label: "Industry / Sector Holdings", effect: "read", category: "Wealth Core" },
   { toolRef: "goal.progress.read@1.0.0", label: "Home Goal Progress", effect: "read", category: "Wealth Core" },
   { toolRef: "goal.update.write@1.0.0", label: "Update Goal Contribution", effect: "write", category: "Wealth Core" },
+  { toolRef: "recommendation.evaluate.read@1.0.0", label: "Recommendations & Treatment Selector", effect: "read", category: "Recommendations" },
+  { toolRef: "retirement.accounts.read@1.0.0", label: "Retirement & Beneficiary Status", effect: "read", category: "Wealth Core" },
   { toolRef: "cep.customer360.read@1.0.0", label: "Unified Customer 360", effect: "read", category: "Customer 360" },
   { toolRef: "sf360.profile.read@1.0.0", label: "Salesforce 360 Profile", effect: "read", category: "Salesforce 360" },
   { toolRef: "sf360.case.create@1.0.0", label: "Salesforce Case / Opportunity Write", effect: "write", category: "Salesforce 360" },
@@ -55,11 +57,12 @@ export const AVAILABLE_AGENT_TOOLS: AgentStudioView["availableTools"] = [
 ];
 
 const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
+  // ── Wealth Advisory (Customer-Facing Specialists) ───────────────────────────
   {
     id: "agent_wealth_coach",
     handle: "wealth-coach",
     name: "Wealth & Goal Planner",
-    tagline: "Portfolio mix, sector exposure, and governed goal adjustments",
+    tagline: "Portfolio mix, savings goals, and governed contribution updates",
     description:
       "Grounded in verified portfolio snapshots, industry sector holdings, and home-buying goal tracking. Can execute governed goal updates with audit logging.",
     domainId: "wealth",
@@ -79,54 +82,109 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
     smassModelIds: ["wealth.portfolio", "wealth.home_goal"],
     preferredModel: "default",
     starterPrompts: [
-      "@wealth-coach Summarize my portfolio and sector breakdown",
+      "@wealth-coach Summarize my portfolio and goal progress",
       "@wealth-coach Update my monthly savings to $1,400",
     ],
     enabled: true,
   },
   {
-    id: "agent_crm_advisor",
-    handle: "crm-advisor",
-    name: "Customer 360 & CRM Specialist",
-    tagline: "Unified Customer 360, Salesforce 360 cases, and Segment CDP traits",
+    id: "agent_portfolio_analyst",
+    handle: "portfolio-analyst",
+    name: "Portfolio & Sector Analyst",
+    tagline: "Read-only holdings breakdown, industry concentration & cash mix",
     description:
-      "Combines verified Customer 360 context with Salesforce 360 unified profiles and Segment CDP computed audiences. Approval-gated for CRM case or opportunity updates.",
-    domainId: "sales_revops",
-    iconKey: "crm",
-    tone: "azure",
-    instructions:
-      "Act as an enterprise CRM and relationship intelligence specialist. Summarize verified Customer 360 signals, Salesforce 360 profiles, and Segment CDP audience traits without fabricating unverified fields.",
-    audiences: ["customer", "advisor", "operator"],
-    governanceMode: "governed_write",
-    connectorIds: [],
-    toolRefs: [
-      "cep.customer360.read@1.0.0",
-      "sf360.profile.read@1.0.0",
-      "segment.profile.read@1.0.0",
-      "sf360.case.create@1.0.0",
-      "sales.deal.read@1.0.0",
-    ],
-    smassModelIds: ["wealth.customer360"],
-    preferredModel: "default",
-    starterPrompts: [
-      "@crm-advisor Pull my unified profile, Segment traits, and CRM status",
-      "@crm-advisor Review open enterprise deals and advisor follow-ups",
-    ],
-    enabled: true,
-  },
-  {
-    id: "agent_sql_analyst",
-    handle: "sql-analyst",
-    name: "Data Warehouse & SQL Analyst",
-    tagline: "Strictly read-only holdings & analytics queries (Postgres · Snowflake · DynamoDB)",
-    description:
-      "Least-privilege read-only analytical specialist. Queries verified holdings, sector allocations, and onboarded database connectors while strictly blocking any write or mutation request.",
+      "Strictly read-only wealth analyst. Breaks down your verified equities, fixed income, industry sector concentration, and idle cash while blocking all account modifications.",
     domainId: "wealth",
     iconKey: "analytics",
     tone: "cobalt",
     instructions:
-      "Act as a precise quantitative analyst. Only execute read-only queries against verified holdings, PostgreSQL, DynamoDB, and Snowflake connectors. Refuse all data mutation requests cleanly.",
+      "Act as a precise wealth portfolio analyst. Only read verified portfolio and sector holdings data. Strictly refuse any trade, transfer, or mutation request.",
     audiences: ["customer", "advisor", "operator"],
+    governanceMode: "read_only",
+    connectorIds: [],
+    toolRefs: [
+      "portfolio.snapshot.read@1.0.0",
+      "holdings.sectors.read@1.0.0",
+    ],
+    smassModelIds: ["wealth.portfolio"],
+    preferredModel: "default",
+    starterPrompts: [
+      "@portfolio-analyst Break down my holdings by industry sector",
+      "@portfolio-analyst Compare my cash vs invested equity mix",
+    ],
+    enabled: true,
+  },
+  {
+    id: "agent_recommendations",
+    handle: "recommendations",
+    name: "Recommendations & Next Best Action",
+    tagline: "Personalized Treatment Selector offers, eligibility & priority actions",
+    description:
+      "Evaluates your verified account signals and active Treatment Selector / Next Best Action rules to surface eligible recommendations, idle cash ideas, and account priorities.",
+    domainId: "wealth",
+    iconKey: "spark",
+    tone: "teal",
+    instructions:
+      "Act as a personalized wealth recommendations specialist. Surface only eligible next best actions grounded in verified account status, cash reserves, and Treatment Selector rules.",
+    audiences: ["customer", "advisor", "operator"],
+    governanceMode: "read_only",
+    connectorIds: [],
+    toolRefs: [
+      "recommendation.evaluate.read@1.0.0",
+      "portfolio.snapshot.read@1.0.0",
+      "cep.customer360.read@1.0.0",
+    ],
+    smassModelIds: ["wealth.customer360"],
+    preferredModel: "default",
+    starterPrompts: [
+      "@recommendations What are my top recommended actions right now?",
+      "@recommendations Check if I have idle cash or pending account steps",
+    ],
+    enabled: true,
+  },
+  {
+    id: "agent_retirement_guide",
+    handle: "retirement-guide",
+    name: "Retirement & Beneficiary Guide",
+    tagline: "Retirement accounts, beneficiary checks & long-term planning guidance",
+    description:
+      "Reviews verified retirement readiness, beneficiary designation status, and funding state while guiding customers through retirement concepts clearly.",
+    domainId: "wealth",
+    iconKey: "shield",
+    tone: "sky",
+    instructions:
+      "Act as a clear, supportive retirement planning guide. Highlight verified beneficiary status, account funding, and retirement balances without fabricating figures.",
+    audiences: ["customer", "advisor", "operator"],
+    governanceMode: "read_only",
+    connectorIds: [],
+    toolRefs: [
+      "retirement.accounts.read@1.0.0",
+      "cep.customer360.read@1.0.0",
+      "portfolio.snapshot.read@1.0.0",
+    ],
+    smassModelIds: ["wealth.customer360"],
+    preferredModel: "default",
+    starterPrompts: [
+      "@retirement-guide Check my beneficiary status and retirement readiness",
+      "@retirement-guide Walk me through IRA vs 401(k) basics",
+    ],
+    enabled: true,
+  },
+
+  // ── Wealth Advisory (Advisor / Operator-Only Enterprise Connector Specialists) ─
+  {
+    id: "agent_sql_analyst",
+    handle: "sql-analyst",
+    name: "Data Warehouse & SQL Analyst",
+    tagline: "Operator-only read-only SQL queries (Postgres · Snowflake · DynamoDB)",
+    description:
+      "Internal analytical specialist for advisors and operators. Queries verified holdings and onboarded database connectors while strictly blocking any write or mutation request.",
+    domainId: "wealth",
+    iconKey: "code",
+    tone: "slate",
+    instructions:
+      "Act as a quantitative data warehouse analyst. Only execute read-only queries against verified holdings, PostgreSQL, DynamoDB, and Snowflake connectors. Refuse all data mutation requests cleanly.",
+    audiences: ["advisor", "operator"],
     governanceMode: "read_only",
     connectorIds: [],
     toolRefs: [
@@ -139,8 +197,8 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
     smassModelIds: ["wealth.portfolio"],
     preferredModel: "default",
     starterPrompts: [
-      "@sql-analyst Break down my holdings by industry sector",
-      "@sql-analyst Compare my cash vs invested equity allocation",
+      "@sql-analyst Break down client holdings by industry sector",
+      "@sql-analyst Run read-only warehouse allocation check",
     ],
     enabled: true,
   },
@@ -148,15 +206,15 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
     id: "agent_aem_content",
     handle: "aem-content",
     name: "AEM Content & Disclosures Specialist",
-    tagline: "Approved Adobe AEM content fragments & dual-control publishing",
+    tagline: "Operator-only Adobe AEM content fragments & dual-control publishing",
     description:
-      "Retrieves versioned marketing copy, compliance disclosures, and approved offers from Adobe Experience Manager (AEM) Content Fragments. Enforces dual-control approval before any publish.",
+      "Internal content governance specialist connected to Adobe Experience Manager (AEM). Serves approved Content Fragments and enforces dual-control approval before any publish.",
     domainId: "wealth",
     iconKey: "content",
     tone: "rose",
     instructions:
       "Act as a compliance-aware content specialist connected to Adobe Experience Manager (AEM). Serve only approved Content Fragments and enforce dual-control review for any content publication.",
-    audiences: ["customer", "advisor", "operator"],
+    audiences: ["advisor", "operator"],
     governanceMode: "dual_control",
     connectorIds: [],
     toolRefs: [
@@ -172,19 +230,53 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
     ],
     enabled: true,
   },
+
+  // ── Sales & RevOps Domain Specialist ────────────────────────────────────────
+  {
+    id: "agent_crm_advisor",
+    handle: "crm-advisor",
+    name: "Customer 360 & CRM Specialist",
+    tagline: "Salesforce 360 accounts, Segment CDP traits & RevOps deal pipeline",
+    description:
+      "Combines verified Customer 360 context with Salesforce 360 unified profiles, Segment CDP computed audiences, and RevOps deals. Approval-gated for CRM updates.",
+    domainId: "sales_revops",
+    iconKey: "crm",
+    tone: "azure",
+    instructions:
+      "Act as an enterprise CRM and revenue operations specialist. Summarize verified Customer 360 signals, Salesforce 360 profiles, Segment CDP traits, and open deals without fabricating unverified fields.",
+    audiences: ["customer", "advisor", "operator"],
+    governanceMode: "governed_write",
+    connectorIds: [],
+    toolRefs: [
+      "cep.customer360.read@1.0.0",
+      "sf360.profile.read@1.0.0",
+      "segment.profile.read@1.0.0",
+      "sf360.case.create@1.0.0",
+      "sales.deal.read@1.0.0",
+    ],
+    smassModelIds: ["wealth.customer360"],
+    preferredModel: "default",
+    starterPrompts: [
+      "@crm-advisor Review open enterprise deals and pipeline ARR",
+      "@crm-advisor Pull unified Salesforce 360 & Segment CDP signals",
+    ],
+    enabled: true,
+  },
+
+  // ── IT Ops & SRE Domain Specialist ──────────────────────────────────────────
   {
     id: "agent_ops_triage",
     handle: "ops-triage",
     name: "IT Ops & SRE Incident Responder",
-    tagline: "Operator-only incident queue triage & service health diagnostics",
+    tagline: "Incident queue triage, P1/P2 priority diagnostics & runbooks",
     description:
-      "RBAC-restricted specialist for advisors and operators. Inspects live IT Ops incident queues, severity tiers, and runbook recommendations.",
+      "Specialist for IT Operations & SRE workflows. Inspects live incident queues, severity tiers, affected services, and rollback readiness.",
     domainId: "it_ops",
     iconKey: "ops",
     tone: "violet",
     instructions:
       "Act as a calm Site Reliability Engineer. Prioritize P1/P2 incidents, highlight affected services and owners, and enforce approval gates before modifying production state.",
-    audiences: ["advisor", "operator"],
+    audiences: ["customer", "advisor", "operator"],
     governanceMode: "governed_write",
     connectorIds: [],
     toolRefs: ["ops.incident.read@1.0.0"],
@@ -252,9 +344,13 @@ export class CustomAgentService {
 
   private seedDefaultsIfEmpty(): void {
     const existing = this.deps.systemConfig.list({ kind: "agent_profile" });
-    if (existing.length > 0) return;
+    const byId = new Map(existing.map((row) => [row.entityId, row]));
     const nowIso = new Date(this.now()).toISOString();
     for (const starter of BUILTIN_STARTER_AGENTS) {
+      const prev = byId.get(starter.id);
+      // Skip if an operator manually customized or deleted this agent
+      if (prev && prev.updatedBy !== "system-seed") continue;
+      if (prev && prev.status === "deleted") continue;
       const parsed = customAgentProfileSchema.parse({
         ...starter,
         builtin: true,
@@ -263,6 +359,16 @@ export class CustomAgentService {
         updatedAt: nowIso,
         updatedBy: "system-seed",
       });
+      // Avoid redundant writes when starter audiences & domain already match
+      const prevPayload = prev?.payload as Partial<CustomAgentProfile> | undefined;
+      if (
+        prevPayload &&
+        prevPayload.domainId === parsed.domainId &&
+        prevPayload.tagline === parsed.tagline &&
+        JSON.stringify(prevPayload.audiences) === JSON.stringify(parsed.audiences)
+      ) {
+        continue;
+      }
       this.deps.systemConfig.upsert({
         domainId: parsed.domainId,
         kind: "agent_profile",
@@ -271,7 +377,7 @@ export class CustomAgentService {
         status: "published",
         payload: parsed,
         updatedBy: "system-seed",
-        changeNote: `Seeded starter specialist @${parsed.handle}`,
+        changeNote: `Seeded domain-scoped starter specialist @${parsed.handle} (${parsed.domainId})`,
       });
     }
   }
@@ -298,8 +404,10 @@ export class CustomAgentService {
 
   listPublicCatalog(opts?: { audience?: AgentAudience; domainId?: DomainPackId }): PublicAgentCatalogItem[] {
     const audience = opts?.audience ?? "customer";
+    const domainId = opts?.domainId;
     return this.listAgents()
       .filter((a) => a.enabled)
+      .filter((a) => !domainId || a.domainId === domainId)
       .filter((a) => audience === "operator" || a.audiences.includes(audience))
       .map((a) => ({
         id: a.id,
@@ -393,6 +501,7 @@ export class CustomAgentService {
     prompt: string;
     personaId: string;
     audience: AgentAudience;
+    conversationDomainId?: DomainPackId;
     actorName?: string;
   }): Promise<{
     replyText: string;
@@ -401,7 +510,7 @@ export class CustomAgentService {
     latencyMs: number;
   }> {
     const started = this.now();
-    const { agent, prompt, personaId, audience, actorName } = input;
+    const { agent, prompt, personaId, audience, conversationDomainId, actorName } = input;
     const toolsUsed: string[] = [];
     const connectorsUsed: string[] = [];
     const verifiedFacts: InvokedAgentFact[] = [];
@@ -420,11 +529,19 @@ export class CustomAgentService {
       verifiedFacts,
     });
 
-    // 1. RBAC Audience Enforcement
+    // 1. RBAC Audience & Domain Scope Enforcement
     if (audience !== "operator" && !agent.audiences.includes(audience)) {
       const notice = `@${agent.handle} (${agent.name}) is restricted to ${agent.audiences.join(" / ")} roles and cannot be invoked from a ${audience} session.`;
       return {
         replyText: `Access restricted: ${notice}`,
+        invokedAgent: { ...baseSummary(), accessDeniedNotice: notice },
+        latencyMs: Math.max(1, this.now() - started),
+      };
+    }
+    if (audience !== "operator" && conversationDomainId && agent.domainId !== conversationDomainId) {
+      const notice = `@${agent.handle} (${agent.name}) belongs to the "${agent.domainId}" workspace and is not enabled in "${conversationDomainId}".`;
+      return {
+        replyText: `Domain scope notice: ${notice}`,
         invokedAgent: { ...baseSummary(), accessDeniedNotice: notice },
         latencyMs: Math.max(1, this.now() - started),
       };
@@ -548,7 +665,45 @@ export class CustomAgentService {
       }
     }
 
-    // 4d. Customer 360
+    // 4d. Recommendations & Treatment Selector
+    if (allowed.has("recommendation.evaluate.read@1.0.0") && persona) {
+      toolsUsed.push("recommendation.evaluate.read@1.0.0");
+      const recs: string[] = [];
+      if (persona.beneficiaryStatus === "missing") {
+        recs.push("Designate a primary beneficiary (currently missing)");
+        verifiedFacts.push({ label: "Priority Action", value: "Add Beneficiary", source: "recommendation.evaluate.read@1.0.0" });
+      }
+      if (persona.accountFundingStatus === "unfunded") {
+        recs.push("Complete initial account funding to activate investing");
+        verifiedFacts.push({ label: "Funding Action", value: "Fund Account", source: "recommendation.evaluate.read@1.0.0" });
+      }
+      if (this.deps.portfolioSnapshots) {
+        const snap = await this.deps.portfolioSnapshots.read(persona.syntheticMid).catch(() => null);
+        if (snap && snap.cashCents >= 1_000_000) {
+          recs.push(`Cash reserve is ${formatPortfolioAmount(snap.cashCents)} — evaluate deploying idle cash toward your goal`);
+          verifiedFacts.push({ label: "Cash Opportunity", value: formatPortfolioAmount(snap.cashCents), source: "recommendation.evaluate.read@1.0.0" });
+        }
+      }
+      narrativeLines.push(
+        recs.length > 0
+          ? `**Recommended next best actions for ${persona.displayName}**: ${recs.map((r, i) => `${i + 1}) ${r}`).join(" · ")}.`
+          : `**Recommendations**: All priority account checks for ${persona.displayName} are currently in good standing.`,
+      );
+    }
+
+    // 4d-2. Retirement & Beneficiary Status
+    if (allowed.has("retirement.accounts.read@1.0.0") && persona) {
+      toolsUsed.push("retirement.accounts.read@1.0.0");
+      verifiedFacts.push(
+        { label: "Beneficiary On File", value: persona.beneficiaryStatus === "on_file" ? "Verified On File" : "Missing — Action Needed", source: "retirement.accounts.read@1.0.0" },
+        { label: "Account Funding", value: persona.accountFundingStatus === "funded" ? "Funded & Active" : "Unfunded", source: "retirement.accounts.read@1.0.0" },
+      );
+      narrativeLines.push(
+        `**Retirement & Beneficiary check for ${persona.displayName}**: beneficiary is **${persona.beneficiaryStatus === "on_file" ? "on file" : "missing (recommended to add)"}**, account funding is **${persona.accountFundingStatus}**.`,
+      );
+    }
+
+    // 4d-3. Customer 360
     if (allowed.has("cep.customer360.read@1.0.0") && persona) {
       toolsUsed.push("cep.customer360.read@1.0.0");
       verifiedFacts.push(
