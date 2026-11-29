@@ -37,15 +37,14 @@ type ChatMsg = {
 };
 
 const QUICK_PROMPTS = [
+  { label: "All chat commands", prompt: "Help", Icon: Sparkles },
   { label: "System catalog", prompt: "Show system catalog", Icon: HardDrive },
   { label: "UX → Model → Tools", prompt: "Show UX to data model to tools lineage", Icon: GitMerge },
   { label: "Approval loop", prompt: "Show approval loop", Icon: ShieldAlert },
   { label: "Identity & Vault", prompt: "Show identity and vault", Icon: ShieldCheck },
   { label: "System DB schema", prompt: "Show system DB schema", Icon: Database },
-  { label: "Health & drift", prompt: "Show health & drift", Icon: ShieldCheck },
-  { label: "Recent revisions", prompt: "Show recent revisions", Icon: History },
+  { label: "Health & drift", prompt: "Show health & drift", Icon: Activity },
   { label: "Export tenant bundle", prompt: "Export tenant bundle", Icon: Download },
-  { label: "Import tenant bundle", prompt: "Import tenant bundle", Icon: Upload },
 ];
 
 const KIND_LABELS: Record<SystemConfigKind, string> = {
@@ -438,7 +437,12 @@ export function SystemConfigStudio() {
     if (!msg || busy) return;
     setInput("");
     const nowLabel = timeFmt.format(new Date());
-    setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: "user", text: msg, at: nowLabel }]);
+    // Redact plaintext secret values from the visible user chat bubble immediately
+    const displayMsg = msg.replace(
+      /(\b(?:store|save|set|add|rotate)\s+(?:vault\s+)?secret\s+[a-zA-Z0-9][a-zA-Z0-9_.-]{1,80}\s*(?:=|:|to|value)\s*)(\S+)/gi,
+      "$1••••••••",
+    );
+    setMessages((prev) => [...prev, { id: `u_${Date.now()}`, role: "user", text: displayMsg, at: nowLabel }]);
     setBusy(true);
     try {
       const res = await api.systemCopilot(msg);
@@ -673,6 +677,39 @@ export function SystemConfigStudio() {
               }
               if (card.kind === "identity_security") {
                 return <IdentitySecuritySummaryCard key={idx} security={card.security} />;
+              }
+              if (card.kind === "system_command_guide") {
+                return (
+                  <section key={idx} className="admin-card" aria-label="Chat configuration commands" style={{ display: "grid", gap: "10px" }}>
+                    <div>
+                      <span style={{ fontSize: "0.7rem", fontWeight: 700, textTransform: "uppercase", color: "var(--teal-dark)" }}>
+                        100% Chat-Configurable Control Plane
+                      </span>
+                      <h3 style={{ margin: "2px 0 0", fontSize: "0.95rem" }}>Click any example to configure directly via chat</h3>
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+                      {card.categories.map((cat) => (
+                        <div key={cat.title} style={{ border: "1px solid var(--border, #d8e4dc)", borderRadius: "9px", padding: "9px 11px", background: "var(--paper)", display: "grid", gap: "5px", alignContent: "start" }}>
+                          <strong style={{ fontSize: "0.82rem" }}>{cat.title}</strong>
+                          <div style={{ fontSize: "0.72rem", color: "var(--muted)" }}>{cat.description}</div>
+                          <div style={{ display: "grid", gap: "4px", marginTop: "2px" }}>
+                            {cat.examples.map((ex) => (
+                              <button
+                                key={ex}
+                                type="button"
+                                className="secondary-button"
+                                onClick={() => setInput(ex)}
+                                style={{ textAlign: "left", padding: "4px 8px", fontSize: "0.71rem", fontFamily: "monospace", whiteSpace: "normal", wordBreak: "break-word" }}
+                              >
+                                {ex}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                );
               }
               return null;
             })}

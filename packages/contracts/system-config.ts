@@ -128,6 +128,14 @@ export type SystemCopilotCard =
   | {
       kind: "identity_security";
       security: IdentitySecurityView;
+    }
+  | {
+      kind: "system_command_guide";
+      categories: Array<{
+        title: string;
+        description: string;
+        examples: string[];
+      }>;
     };
 
 export type SystemCopilotResponse = {

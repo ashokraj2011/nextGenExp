@@ -1720,3 +1720,92 @@ test("Dual-Plane Identity (Workforce SSO + Customer CIAM), RBAC isolation, AES-2
   // Clean up test vault secret
   await client.request("/api/admin/vault-secrets-delete", { secretKey: "stripe_demo_key" });
 });
+
+test("100% chat-configurable control plane: SSO/CIAM, RBAC, Vault, cURL import, smass VDM, sphoton exposure, MCP, and live approval decisions via /api/admin/system-copilot", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Help command guide
+  const helpRes = await client.request<{ cards: Array<{ kind: string; categories?: unknown[] }> }>("/api/admin/system-copilot", {
+    message: "Help",
+  });
+  assert.equal(helpRes.cards[0]?.kind, "system_command_guide");
+  assert.ok((helpRes.cards[0]?.categories?.length ?? 0) >= 5);
+
+  // 2. Compound configure Workforce SSO + Customer CIAM via chat
+  const idpRes = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Configure workforce SSO provider entra_id issuer https://login.microsoftonline.com/acme/v2.0 clientId cep-chat-client, then configure customer CIAM provider auth0 issuer https://wealth.us.auth0.com claim mid",
+  });
+  assert.ok(idpRes.reply.includes("2-step"));
+  const secAfterIdp = await client.request<{
+    workforceIdp: { provider: string; clientId: string };
+    customerIdp: { provider: string; issuer: string };
+  }>("/api/admin/identity-security");
+  assert.equal(secAfterIdp.workforceIdp.provider, "entra_id");
+  assert.equal(secAfterIdp.workforceIdp.clientId, "cep-chat-client");
+  assert.equal(secAfterIdp.customerIdp.provider, "auth0");
+
+  // 3. Map & remove RBAC SSO group via chat
+  await client.request("/api/admin/system-copilot", {
+    message: "Map SSO group okta:risk-chat to approver, workspace_user for wealth",
+  });
+  const secAfterMap = await client.request<{ rbacPolicy: { groupMappings: Array<{ idpGroup: string; roles: string[] }> } }>("/api/admin/identity-security");
+  const mapped = secAfterMap.rbacPolicy.groupMappings.find((g) => g.idpGroup === "okta:risk-chat");
+  assert.ok(mapped);
+  assert.ok(mapped.roles.includes("approver"));
+  await client.request("/api/admin/system-copilot", { message: "Remove SSO group okta:risk-chat" });
+
+  // 4. Store & delete encrypted Vault secret via chat (reply must NEVER echo plaintext!)
+  const secretRes = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Store secret chat_billing_key = sk_live_CHAT_SECRET_4455 label Chat Billing Key",
+  });
+  assert.ok(secretRes.reply.includes("secret://vault/chat_billing_key"));
+  assert.equal(secretRes.reply.includes("CHAT_SECRET_4455"), false);
+  await client.request("/api/admin/system-copilot", { message: "Delete secret chat_billing_key" });
+
+  // 5. Paste a cURL command directly into System Config chat -> creates integration + task_contract
+  const curlRes = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: 'curl -X GET https://api.example.com/v1/accounts/42 -H "Accept: application/json"',
+  });
+  assert.ok(curlRes.reply.includes("Imported cURL endpoint"));
+
+  // 6. Create & delete smass Virtual Data Model + expose sphoton field + enable MCP tool via chat
+  const vdmRes = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Create virtual model wealth.chat_cash_vdm from portfolio.snapshot.read@1.0.0 with fields cashCents, equityCents",
+  });
+  assert.ok(vdmRes.reply.includes("smass.wealth.chat_cash_vdm.read@1.0.0"));
+  const modelsView = await client.request<{ customModelIds: string[] }>("/api/admin/domain-models?domain=wealth");
+  assert.ok(modelsView.customModelIds.includes("wealth.chat_cash_vdm"));
+  await client.request("/api/admin/system-copilot", { message: "Delete virtual model wealth.chat_cash_vdm" });
+
+  const expRes = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Expose field portfolio.snapshot.read@1.0.0 cashCents as Chat Exposed Cash in wealth",
+  });
+  assert.ok(expRes.reply.includes("Exposed"));
+
+  const mcpRes = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Enable MCP tool cep.customer360.read@1.0.0",
+  });
+  assert.ok(mcpRes.reply.includes("Enabled MCP tool"));
+
+  // 7. Approve a live pending approval directly via chat
+  const pending = await client.request<{ approval: { id: string } }>(
+    "/api/chat-governed-update",
+    {
+      domainId: "wealth",
+      toolRef: "funding.transfer.execute@1.0.0",
+      entityId: "wealth.portfolio",
+      recordId: "cust_alice",
+      action: "funding_transfer",
+      payload: { amountCents: 1_500_000, fundingMethod: "ach_checking" },
+      metadata: { channel: "chat_config_test" },
+    },
+    202,
+  );
+  const approveChat = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: `Approve ${pending.approval.id} comment Approved directly in System Config chat`,
+  });
+  assert.ok(approveChat.reply.includes("Approved"));
+  assert.ok(approveChat.reply.includes("executed"));
+});

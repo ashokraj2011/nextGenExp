@@ -1,8 +1,16 @@
 /**
- * Conversational System Config Copilot — lets operators inspect, author, version, roll back,
- * export/import, escalate approvals, and execute compound multi-step natural-language changes
- * across all tenant configs stored in the unified `system` DB schema
- * (`system_entities` + `system_entity_revisions`).
+ * Universal Chat-First System Config Copilot — lets operators configure, inspect, approve,
+ * version, roll back, and promote EVERY control-plane subsystem in the platform through chat:
+ * - Dual-Plane Identity (Workforce SSO + Customer CIAM) & 1-click POC Demo Mode
+ * - RBAC Group Mappings
+ * - AES-256-GCM Secret Vault (write-only, never echoes plaintext)
+ * - cURL API Onboarding (Integrations & Task Contracts)
+ * - smass Virtual Data Models (create, publish, draft, delete)
+ * - sphoton Field Exposures (expose, hide)
+ * - MCP Server Exposure (enable/disable tools & flags)
+ * - Approval Resolver Rules + Live Approve / Deny / Escalate
+ * - UX -> Data Model -> Tools Lineage, Schema Drift, History, Rollback, & Tenant Bundles
+ * - Compound Multi-Step Plans (deterministic + optional LLM decomposition)
  */
 import { z } from "zod";
 import { DOMAIN_PACKS, type DomainPackId } from "../../packages/contracts/domain-packs";
@@ -10,19 +18,27 @@ import {
   approvalResolverRuleInputSchema,
   type CapabilityLineageResponse,
 } from "../../packages/contracts/capability-lineage";
+import { rbacRoleSchema, type DomainScope, type RbacRole } from "../../packages/contracts/identity-vault";
 import type {
   SystemConfigKind,
   SystemCopilotCard,
   SystemCopilotResponse,
 } from "../../packages/contracts/system-config";
 import type { ApprovalDispatcher } from "./approval-dispatcher";
+import type { ApprovalStore } from "./approval-store";
+import { decideGovernedApproval } from "./capability-lineage";
 import { callConfiguredLlmJson } from "./dynamic-ui-generator";
 import type { GatewaySettings } from "./gateway";
 import type { IdentityRbacService } from "./identity-rbac";
+import { looksLikeCurlCommand, parseCurlToIntegrationDraft } from "./integration-curl";
 import type { IntegrationTaskStore } from "./integration-tasks";
 import type { McpExposureStore } from "./mcp-exposure-store";
+import type { OpsIncidentStore } from "./ops-store";
+import type { SalesDealStore } from "./sales-store";
+import type { SecretVault } from "./secret-vault";
 import type { SphotonCatalogService } from "./sphoton-catalog";
 import type { SystemConfigStore } from "./system-config-store";
+import type { WriteAuditStore } from "./write-audit";
 
 export interface SystemCopilotDeps {
   systemConfig: SystemConfigStore;
@@ -33,6 +49,11 @@ export interface SystemCopilotDeps {
   buildLineage?: () => CapabilityLineageResponse;
   dispatcher?: ApprovalDispatcher;
   identityRbac?: IdentityRbacService;
+  secretVault?: SecretVault;
+  approvalStore?: ApprovalStore;
+  opsStore?: OpsIncidentStore;
+  salesStore?: SalesDealStore;
+  writeAudit?: WriteAuditStore;
   origin?: string;
   gateway?: GatewaySettings | null;
   dataDir?: string;
@@ -83,6 +104,66 @@ function inferDomainForTool(toolRef: string, text: string): DomainPackId {
   return "wealth";
 }
 
+function commandGuideCard(): SystemCopilotCard {
+  return {
+    kind: "system_command_guide",
+    categories: [
+      {
+        title: "Identity, RBAC & POC Demo Mode",
+        description: "Configure Plane A Workforce SSO, Plane B Customer CIAM, group mappings, or switch all auth off for demos.",
+        examples: [
+          "Switch to POC demo mode",
+          "Configure workforce SSO provider entra_id issuer https://login.microsoftonline.com/acme/v2.0 clientId cep-workforce",
+          "Configure customer CIAM provider auth0 issuer https://wealth.us.auth0.com claim mid",
+          "Map SSO group okta:risk-ops to approver, workspace_user for wealth",
+        ],
+      },
+      {
+        title: "AES-256-GCM Secret Vault",
+        description: "Encrypt API keys and OAuth secrets into system_secrets; only opaque secret://vault/<key> refs appear in configs.",
+        examples: [
+          "Store secret billing_api_key = sk_demo_998877 label Billing API Key",
+          "Show identity and vault",
+        ],
+      },
+      {
+        title: "API Onboarding (cURL) & MCP Exposure",
+        description: "Paste any cURL command to auto-create an Integration + Task Contract, or toggle MCP server tools.",
+        examples: [
+          'curl -X GET https://api.example.com/v1/accounts/123 -H "Accept: application/json"',
+          "Enable MCP tool cep.customer360.read@1.0.0",
+        ],
+      },
+      {
+        title: "smass Virtual Data Models & sphoton UI Exposures",
+        description: "Create, publish, draft, or delete virtual models and expose/hide tool fields for UI binding.",
+        examples: [
+          "Create virtual model wealth.cash_brief from portfolio.snapshot.read@1.0.0 with fields cashCents, equityCents",
+          "Expose field portfolio.snapshot.read@1.0.0 cashCents as Portfolio Cash in wealth",
+          "Show UX to data model to tools lineage",
+        ],
+      },
+      {
+        title: "Approval Rules, Decisions & SLA Escalation",
+        description: "Author custom approval_resolver rules and approve, deny, or escalate pending approvals right in chat.",
+        examples: [
+          "Add an approval rule for funding.transfer.execute@1.0.0 above $5,000 routing to Maya Patel (Risk Lead) with 10m SLA, then export tenant bundle",
+          "Show approval loop",
+        ],
+      },
+      {
+        title: "Versioning, Rollback & Dev → Prod Bundles",
+        description: "Inspect the unified system DB schema, roll back any entity to a prior revision, or export/import signed bundles.",
+        examples: [
+          "Show system DB schema",
+          "Show health & drift",
+          "Export tenant bundle",
+        ],
+      },
+    ],
+  };
+}
+
 function parseApprovalRuleClause(clause: string): z.infer<typeof approvalResolverRuleInputSchema> | null {
   if (!/\b(add|create|set|configure|update|save)\b/i.test(clause) || !/\b(approval\s+rule|approval\s+resolver|approver\s+rule|route\s+.*approval)\b/i.test(clause)) {
     return null;
@@ -97,7 +178,6 @@ function parseApprovalRuleClause(clause: string): z.infer<typeof approvalResolve
   );
   const domainId = inferDomainForTool(toolRef, clause);
 
-  // Parse dollar threshold (e.g. "$5,000", "$5k", "5000 dollars")
   let minAmountCents: number | undefined;
   const dollarMatch = clause.match(/(?:above|over|>=?|exceeding)\s*\$?\s*([\d,]+(?:\.\d+)?)\s*(k)?/i);
   if (dollarMatch && !clause.includes("%")) {
@@ -107,27 +187,22 @@ function parseApprovalRuleClause(clause: string): z.infer<typeof approvalResolve
       minAmountCents = Math.round(dollars * 100);
     }
   }
-  // Parse percentage threshold (e.g. "above 10%", "> 12%")
   let minDiscountPct: number | undefined;
   const pctMatch = clause.match(/(?:above|over|>=?|exceeding)\s*(\d+(?:\.\d+)?)\s*%/i);
   if (pctMatch) {
     const pct = Number(pctMatch[1]);
     if (Number.isFinite(pct)) minDiscountPct = pct;
   }
-  // Parse approver name & role (e.g. "routing to Maya Patel (Risk Lead)" or "to Alex Rivera (CFO)")
   const routeMatch = clause.match(/\b(?:routing\s+to|route\s+to|assigned?\s+to|approver\s*(?:is|:)?\s*|to)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+){0,2})(?:\s*\(([^)]+)\))?/);
   const approverName = routeMatch?.[1]?.trim() || "Risk Approver";
   const approverRole = routeMatch?.[2]?.trim() || "Approval Officer";
 
-  // Parse SLA minutes (e.g. "10m SLA", "15 min SLA", "sla 20m")
   const slaMatch = clause.match(/(\d+)\s*(?:m|min|mins|minutes?)\s*sla|sla\s*(?:of\s*)?(\d+)\s*(?:m|min|mins|minutes?)?/i);
   const slaMinutes = Math.max(1, Number(slaMatch?.[1] ?? slaMatch?.[2] ?? 15));
 
-  // Parse optional channel (e.g. "slack:#risk-desk")
   const channelMatch = clause.match(/(slack:#[a-z0-9_-]+|pagerduty:[a-z0-9_-]+|teams:#[a-z0-9_-]+)/i);
   const channel = channelMatch ? `approvals-chat · ${channelMatch[1]}` : "approvals-chat · slack:#approvals";
 
-  // Parse optional escalation backup (e.g. "escalating to Jordan Lee (CRO)")
   const escMatch = clause.match(/\b(?:escalat(?:e|ing)\s+to|backup\s+)\s*([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+){0,2})(?:\s*\(([^)]+)\))?/);
   const dualControl = /\bdual\s*control\b/i.test(clause);
 
@@ -150,11 +225,169 @@ function parseApprovalRuleClause(clause: string): z.infer<typeof approvalResolve
 }
 
 function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCopilotResponse {
-  const { systemConfig, sphotonCatalog, operatorName } = deps;
+  const { systemConfig, sphotonCatalog, integrationTasks, mcpExposure, operatorName } = deps;
   const lower = message.toLowerCase();
   const allEntities = systemConfig.list();
 
-  // 00. Switch Auth Mode: POC Demo Mode (all auth/RBAC OFF) <-> Enterprise Enforced
+  // 0. Help / Command Guide
+  if (/^\s*(help|commands?|what\s+can\s+i\s+(?:configure|do|ask)|show\s+(?:all\s+)?commands?)\s*\??\s*$/i.test(message)) {
+    return {
+      reply: "Everything in the platform is configurable directly through this chat — including **SSO/CIAM, RBAC, Secret Vault, cURL APIs, `smass` Virtual Models, `sphoton` Exposures, MCP Server, Approval Rules/Decisions, Rollback, and Tenant Bundles**. You can also chain multiple actions with **`then`**.",
+      cards: [commandGuideCard()],
+      suggestedPrompts: ["Show system catalog", "Show UX to data model to tools lineage", "Show identity and vault"],
+    };
+  }
+
+  // 1. Pasted cURL command -> auto-import Integration + Task Contract into system_entities!
+  if (looksLikeCurlCommand(message)) {
+    const existing = integrationTasks.view(new Set(), false).integrations;
+    const imported = parseCurlToIntegrationDraft(
+      { curl: message },
+      existing,
+      (d) => integrationTasks.validateDraft(d),
+    );
+    const savedInt = integrationTasks.upsertIntegration(imported.integration);
+    const savedContract = integrationTasks.upsertDraft(imported.draft);
+    const updated = systemConfig.list();
+    return {
+      reply: `Imported cURL endpoint into \`system_entities\`! Saved integration **${savedInt.name}** (\`${savedInt.id}\` → \`${savedInt.baseUrl}\`) and **${savedContract.effect === "write" ? "UPDATE" : "SELECT"}** task contract **\`${savedContract.ref}\`** (${Object.keys((savedContract.inputSchema as { properties?: Record<string, unknown> })?.properties ?? {}).length} input field(s)).`,
+      cards: [{
+        kind: "system_catalog",
+        tenantId: systemConfig.tenantId,
+        entities: updated,
+        countsByKind: summarizeCounts(updated),
+        filterKind: "task_contract",
+      }],
+      suggestedPrompts: ["Show UX to data model to tools lineage", "Show system catalog", "Export tenant bundle"],
+    };
+  }
+
+  // 2. Secret Vault via chat: Store / Rotate / Delete (NEVER echoes plaintext!)
+  if (deps.secretVault) {
+    const delSecretMatch = message.match(/\b(?:delete|remove)\s+(?:vault\s+)?secret\s+([a-zA-Z0-9][a-zA-Z0-9_.-]{1,80})/i);
+    if (delSecretMatch) {
+      const key = delSecretMatch[1]!;
+      const deleted = deps.secretVault.delete(key, operatorName);
+      const security = deps.identityRbac?.view();
+      return {
+        reply: deleted
+          ? `Deleted encrypted secret **\`${key}\`** from \`system_secrets\` and removed its \`secret_ref\` from \`system_entities\`.`
+          : `Secret **\`${key}\`** was not found in the vault.`,
+        cards: security ? [{ kind: "identity_security", security }] : [],
+        suggestedPrompts: ["Show identity and vault", "Show system catalog"],
+      };
+    }
+
+    const storeSecretMatch = message.match(
+      /\b(?:store|save|set|add|rotate)\s+(?:vault\s+)?secret\s+([a-zA-Z0-9][a-zA-Z0-9_.-]{1,80})\s*(?:=|:|to|value)\s*(\S+)(?:\s+label\s+(.+))?/i,
+    );
+    if (storeSecretMatch) {
+      const secretKey = storeSecretMatch[1]!;
+      const plaintextValue = storeSecretMatch[2]!.replace(/^["']|["']$/g, "");
+      const label = storeSecretMatch[3]?.trim() || secretKey;
+      const meta = deps.secretVault.upsert({ secretKey, label, plaintextValue }, operatorName);
+      const security = deps.identityRbac?.view();
+      return {
+        reply: `Encrypted and stored **${meta.label}** in the AES-256-GCM Secret Vault as **\`${meta.secretUri}\`** (v${meta.keyVersion}, preview \`${meta.maskedPreview}\`). Plaintext is never stored in \`system_entities\` or exported bundles.`,
+        cards: security ? [{ kind: "identity_security", security }] : [],
+        suggestedPrompts: ["Export tenant bundle", "Show identity and vault", "Show system catalog"],
+      };
+    }
+  }
+
+  // 3. Configure Workforce SSO or Customer CIAM via chat
+  if (deps.identityRbac && /\b(configure|set|update)\b/.test(lower) && /\b(workforce\s*sso|enterprise\s*sso)\b/.test(lower)) {
+    const current = deps.identityRbac.view().workforceIdp;
+    const providerMatch = message.match(/\bprovider\s+(okta|entra_id|ping|oidc_generic)\b/i);
+    const issuerMatch = message.match(/\bissuer\s+(https?:\/\/\S+)/i);
+    const clientMatch = message.match(/\bclient(?:id|_id)?\s+([a-zA-Z0-9_.-]+)/i);
+    const secretRefMatch = message.match(/(secret:\/\/vault\/[a-zA-Z0-9_.-]+)/i);
+    const security = deps.identityRbac.saveWorkforceIdp(
+      {
+        ...current,
+        ...(providerMatch ? { provider: providerMatch[1]!.toLowerCase() } : {}),
+        ...(issuerMatch ? { issuer: issuerMatch[1] } : {}),
+        ...(clientMatch ? { clientId: clientMatch[1] } : {}),
+        ...(secretRefMatch ? { clientSecretRef: secretRefMatch[1] } : {}),
+      },
+      operatorName,
+    );
+    return {
+      reply: `Updated **Plane A (Workforce SSO)** in \`system_entities\`: provider **\`${security.workforceIdp.provider}\`**, issuer \`${security.workforceIdp.issuer}\`, clientId \`${security.workforceIdp.clientId}\`.`,
+      cards: [{ kind: "identity_security", security }],
+      suggestedPrompts: ["Enable enterprise auth enforcement", "Show identity and vault", "Export tenant bundle"],
+    };
+  }
+
+  if (deps.identityRbac && /\b(configure|set|update)\b/.test(lower) && /\b(customer\s*(?:ciam|idp|jwt))\b/.test(lower)) {
+    const current = deps.identityRbac.view().customerIdp;
+    const providerMatch = message.match(/\bprovider\s+(host_signed_jwt|auth0|cognito|oidc_ciam)\b/i);
+    const issuerMatch = message.match(/\bissuer\s+(https?:\/\/\S+)/i);
+    const claimMatch = message.match(/\bclaim\s+([a-zA-Z0-9_.-]+)/i);
+    const security = deps.identityRbac.saveCustomerIdp(
+      {
+        ...current,
+        ...(providerMatch ? { provider: providerMatch[1]!.toLowerCase() } : {}),
+        ...(issuerMatch ? { issuer: issuerMatch[1] } : {}),
+        ...(claimMatch ? { identifierClaim: claimMatch[1] } : {}),
+      },
+      operatorName,
+    );
+    return {
+      reply: `Updated **Plane B (Customer CIAM / Host JWT)** in \`system_entities\`: provider **\`${security.customerIdp.provider}\`**, issuer \`${security.customerIdp.issuer}\`, identifier claim \`${security.customerIdp.identifierClaim}\` (control-plane & self-approval isolation locked ON).`,
+      cards: [{ kind: "identity_security", security }],
+      suggestedPrompts: ["Show identity and vault", "Export tenant bundle"],
+    };
+  }
+
+  // 4. RBAC Group Mapping via chat (Map / Remove SSO group)
+  if (deps.identityRbac) {
+    const removeGrp = message.match(/\b(?:remove|delete)\s+(?:sso\s+|rbac\s+)?group\s+([a-zA-Z0-9_:.-]+)/i);
+    if (removeGrp) {
+      const targetGroup = removeGrp[1]!;
+      const policy = deps.identityRbac.view().rbacPolicy;
+      const nextMappings = policy.groupMappings.filter((m) => m.idpGroup.toLowerCase() !== targetGroup.toLowerCase());
+      const security = deps.identityRbac.saveRbacPolicy({ ...policy, groupMappings: nextMappings }, operatorName);
+      return {
+        reply: `Removed RBAC group mapping **\`${targetGroup}\`** from \`system_entities\` (${nextMappings.length} mapping(s) remaining).`,
+        cards: [{ kind: "identity_security", security }],
+        suggestedPrompts: ["Show identity and vault", "Show system catalog"],
+      };
+    }
+
+    const mapGrp = message.match(/\bmap\s+(?:sso\s+|rbac\s+)?group\s+([a-zA-Z0-9_:.-]+)\s+to\s+([a-z_,\s]+?)(?:\s+(?:for|on|in)\s+([a-z_,\s*]+))?$/i);
+    if (mapGrp) {
+      const idpGroup = mapGrp[1]!.trim();
+      const rawRoles = mapGrp[2]!.split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const validRoles = rawRoles
+        .map((r) => rbacRoleSchema.safeParse(r))
+        .filter((res): res is { success: true; data: RbacRole } => res.success)
+        .map((res) => res.data);
+      const roles: RbacRole[] = validRoles.length > 0 ? validRoles : ["workspace_user"];
+      const rawDomains = (mapGrp[3] ?? "*").split(/[,\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+      const domains: DomainScope[] = rawDomains
+        .filter((d): d is DomainScope => d === "*" || d === "wealth" || d === "it_ops" || d === "sales_revops");
+      const finalDomains: DomainScope[] = domains.length > 0 ? domains : ["*"];
+
+      const policy = deps.identityRbac.view().rbacPolicy;
+      const filtered = policy.groupMappings.filter((m) => m.idpGroup.toLowerCase() !== idpGroup.toLowerCase());
+      filtered.push({
+        id: `grp_${idpGroup.replace(/[^a-zA-Z0-9_]/g, "_").slice(0, 48)}`,
+        idpGroup,
+        description: `Configured via System Config Chat (${roles.join(", ")})`,
+        roles,
+        domains: finalDomains,
+      });
+      const security = deps.identityRbac.saveRbacPolicy({ ...policy, groupMappings: filtered }, operatorName);
+      return {
+        reply: `Mapped SSO group **\`${idpGroup}\`** → roles **${roles.join(", ")}** on domain(s) **\`${finalDomains.join(", ")}\`** in \`system_entities\`.`,
+        cards: [{ kind: "identity_security", security }],
+        suggestedPrompts: ["Show identity and vault", "Export tenant bundle"],
+      };
+    }
+  }
+
+  // 5. Switch Auth Mode: POC Demo Mode (all auth/RBAC OFF) <-> Enterprise Enforced
   if (deps.identityRbac && /\b(poc\s*demo|demo\s*mode|disable\s+auth|switch\s+off\s+auth|turn\s+off\s+auth|bypass\s+auth)\b/.test(lower)) {
     const security = deps.identityRbac.setAuthMode("poc_demo", operatorName);
     return {
@@ -178,6 +411,164 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
       cards: [{ kind: "identity_security", security }],
       suggestedPrompts: [security.pocDemoActive ? "Enable enterprise auth enforcement" : "Switch to POC demo mode", "Show system catalog", "Export tenant bundle"],
     };
+  }
+
+  // 6. MCP Server Exposure configuration via chat
+  if (/\bmcp\b/.test(lower) && /\b(enable|disable|add|remove|toggle)\b/.test(lower)) {
+    const cur = mcpExposure.get();
+    const enable = /\b(enable|add)\b/.test(lower);
+    const toolMatch = message.match(/([a-z][a-z0-9_.-]+@\d+\.\d+\.\d+)/i);
+    if (toolMatch) {
+      const ref = toolMatch[1]!;
+      const nextRefs = enable
+        ? [...new Set([...cur.enabledToolRefs, ref])]
+        : cur.enabledToolRefs.filter((r) => r !== ref);
+      const saved = mcpExposure.save({ ...cur, enabledToolRefs: nextRefs }, operatorName);
+      const updated = systemConfig.list();
+      return {
+        reply: `${enable ? "Enabled" : "Disabled"} MCP tool **\`${ref}\`** in \`system_entities\` (now exposing **${saved.enabledToolRefs.length}** standalone tool(s), knowledge search: \`${saved.includeKnowledgeSearch}\`, published tasks: \`${saved.includePublishedTasks}\`).`,
+        cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "mcp_exposure" }],
+        suggestedPrompts: ["Show system catalog", "Export tenant bundle"],
+      };
+    }
+    if (/knowledge/i.test(lower)) {
+      const saved = mcpExposure.save({ ...cur, includeKnowledgeSearch: enable }, operatorName);
+      return {
+        reply: `${enable ? "Enabled" : "Disabled"} **MCP Knowledge Search** in \`system_entities\` (\`includeKnowledgeSearch: ${saved.includeKnowledgeSearch}\`).`,
+        cards: [],
+        suggestedPrompts: ["Show system catalog", "Export tenant bundle"],
+      };
+    }
+    if (/published\s+tasks?|tasks?/i.test(lower)) {
+      const saved = mcpExposure.save({ ...cur, includePublishedTasks: enable }, operatorName);
+      return {
+        reply: `${enable ? "Enabled" : "Disabled"} **MCP Published Tasks** exposure in \`system_entities\` (\`includePublishedTasks: ${saved.includePublishedTasks}\`).`,
+        cards: [],
+        suggestedPrompts: ["Show system catalog", "Export tenant bundle"],
+      };
+    }
+  }
+
+  // 7. sphoton Field Exposure via chat: Expose / Hide a tool field for UI binding
+  const exposureMatch = message.match(
+    /\b(expose|hide|unexpose)\s+field\s+([a-z][a-z0-9_.-]+@\d+\.\d+\.\d+)\s+([a-zA-Z0-9_.\[\]]+)(?:\s+as\s+([^,]+?))?(?:\s+in\s+(wealth|it_ops|sales_revops))?$/i,
+  );
+  if (exposureMatch) {
+    const exposed = exposureMatch[1]!.toLowerCase() === "expose";
+    const toolRef = exposureMatch[2]!;
+    const outputPath = exposureMatch[3]!;
+    const label = exposureMatch[4]?.trim() || outputPath;
+    const domainId = (exposureMatch[5]?.toLowerCase() as DomainPackId | undefined) ?? inferDomainForTool(toolRef, message);
+    sphotonCatalog.setFieldExposure(domainId, { toolRef, outputPath, label, exposed });
+    const updated = systemConfig.list();
+    return {
+      reply: `${exposed ? "Exposed" : "Hidden"} \`sphoton\` UI field **\`${toolRef} → ${outputPath}\`** (label: **${label}**) on domain **\`${domainId}\`** in \`system_entities\`.`,
+      cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "sphoton_exposure" }],
+      suggestedPrompts: ["Show UX to data model to tools lineage", "Show system catalog"],
+    };
+  }
+
+  // 8. smass Virtual Data Model via chat: Create / Delete (Publish/Draft handled below)
+  const createVdmMatch = message.match(
+    /\b(?:create|add)\s+(?:virtual\s+model|vdm|data\s+model)\s+([a-z][a-z0-9_.-]{2,64})\s+from\s+([a-z][a-z0-9_.-]+@\d+\.\d+\.\d+)(?:\s+with\s+fields?\s+([a-zA-Z0-9_,.\s\[\]]+))?/i,
+  );
+  if (createVdmMatch) {
+    const modelId = createVdmMatch[1]!;
+    const toolRef = createVdmMatch[2]!;
+    const domainId: DomainPackId = modelId.startsWith("ops.") || modelId.startsWith("it_ops.")
+      ? "it_ops"
+      : modelId.startsWith("sales.") || modelId.startsWith("sales_revops.")
+        ? "sales_revops"
+        : inferDomainForTool(toolRef, message);
+    const rawFieldList = (createVdmMatch[3] ?? "")
+      .split(/[,\s]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const wb = sphotonCatalog.domainWorkbenchView(domainId);
+    const toolDesc = wb.tools.find((t) => t.toolRef === toolRef);
+    const chosenPaths = rawFieldList.length > 0
+      ? rawFieldList
+      : (toolDesc?.outputFields.slice(0, 4).map((f) => f.path) ?? ["id"]);
+    const fields = chosenPaths.map((p) => ({
+      kind: "mapped" as const,
+      key: p.replace(/[^a-zA-Z0-9_]/g, "_"),
+      label: p,
+      toolRef,
+      outputPath: p,
+      classification: "internal" as const,
+      required: false,
+      exposed: true,
+    }));
+    const label = modelId.split(".").pop()?.replaceAll("_", " ") ?? modelId;
+    sphotonCatalog.saveVirtualModel(domainId, {
+      id: modelId,
+      version: "1.0.0",
+      status: /\bdraft\b/i.test(message) ? "draft" : "published",
+      label: label.charAt(0).toUpperCase() + label.slice(1),
+      description: `Created via System Config Chat from ${toolRef}`,
+      fields,
+    });
+    const updated = systemConfig.list();
+    return {
+      reply: `Created \`smass\` virtual model **\`${modelId}\`** on domain **\`${domainId}\`** from \`${toolRef}\` with **${fields.length}** mapped field(s) (\`${fields.map((f) => f.key).join(", ")}\`) — saved in \`system_entities\` and compiled to live tool \`smass.${modelId}.read@1.0.0\`.`,
+      cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "smass_virtual_model" }],
+      suggestedPrompts: ["Show UX to data model to tools lineage", `Set draft ${modelId}`, "Export tenant bundle"],
+    };
+  }
+
+  const deleteVdmMatch = message.match(/\b(?:delete|remove)\s+(?:virtual\s+model|vdm|data\s+model)\s+([a-z][a-z0-9_.-]{2,64})/i);
+  if (deleteVdmMatch) {
+    const modelId = deleteVdmMatch[1]!;
+    const entity = allEntities.find((e) => e.kind === "smass_virtual_model" && e.entityId.toLowerCase() === modelId.toLowerCase());
+    if (entity) {
+      sphotonCatalog.deleteVirtualModel(entity.domainId as DomainPackId, entity.entityId);
+      const updated = systemConfig.list();
+      return {
+        reply: `Deleted \`smass\` virtual model **\`${entity.entityId}\`** from domain **\`${entity.domainId}\`** (tombstone revision recorded in \`system_entity_revisions\`).`,
+        cards: [{ kind: "system_catalog", tenantId: systemConfig.tenantId, entities: updated, countsByKind: summarizeCounts(updated), filterKind: "smass_virtual_model" }],
+        suggestedPrompts: ["Show system catalog", "Show health & drift"],
+      };
+    }
+  }
+
+  // 9. Approve / Deny pending approval directly from chat!
+  if (deps.approvalStore) {
+    const decideMatch = message.match(/\b(approve|deny|reject)\s+(apr_[a-zA-Z0-9_-]+)(?:\s+(?:because|reason|comment|:)\s*(.+))?/i);
+    if (decideMatch) {
+      const decision = decideMatch[1]!.toLowerCase() === "approve" ? "approve" : "deny";
+      const approvalId = decideMatch[2]!;
+      const comment = decideMatch[3]?.trim() || `Decided via System Config Chat by ${operatorName}`;
+      const outcome = decideGovernedApproval(
+        { approvalId, decision, comment },
+        {
+          approvalStore: deps.approvalStore,
+          opsStore: deps.opsStore,
+          salesStore: deps.salesStore,
+          writeAudit: deps.writeAudit,
+          dispatcher: deps.dispatcher,
+        },
+        operatorName,
+      );
+      if (!outcome.ok) {
+        return {
+          reply: `Could not ${decision} **${approvalId}**: ${outcome.message}`,
+          cards: [],
+          suggestedPrompts: ["Show approval loop"],
+        };
+      }
+      const refreshed = deps.buildLineage?.();
+      return {
+        reply: decision === "approve"
+          ? `Approved **${approvalId}** as **${outcome.approval.decidedBy ?? operatorName}** → status **\`${outcome.approval.status}\`** (${outcome.approval.executionResult?.sfieldRunId ?? "recorded"}). Live SSE update sent to open UI cards.`
+          : `Denied **${approvalId}** as **${outcome.approval.decidedBy ?? operatorName}** — no data mutated. Live SSE update sent to open UI cards.`,
+        cards: refreshed ? [{
+          kind: "approval_loop",
+          approverResolverToolRef: refreshed.approverResolverToolRef,
+          approvals: refreshed.pendingApprovals,
+        }] : [],
+        suggestedPrompts: ["Show approval loop", "Show UX to data model to tools lineage"],
+      };
+    }
   }
 
   // A. Delete custom approval_resolver rule
@@ -261,7 +652,7 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     };
   }
 
-  // 0. UX -> Data Model -> Tools Lineage & Mutability / LLM Dynamic UI Context
+  // 10. UX -> Data Model -> Tools Lineage & Mutability / LLM Dynamic UI Context
   if (deps.buildLineage && /\b(lineage|ux\s*[-–>]+|read[- ]?only|updatable|editable|select\s+vs\s+update|llm\s*(ui|context|manifest)|mutab|what\s+can\s+be\s+updated)\b/.test(lower)) {
     const lineage = deps.buildLineage();
     return {
@@ -271,7 +662,7 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     };
   }
 
-  // 0b. Approval Loop Queue & Approver Resolver
+  // 11. Approval Loop Queue & Approver Resolver
   if (deps.buildLineage && /\b(approval\s*loop|pending\s*approvals?|approver\s*resolver|who\s+approves|approvals?)\b/.test(lower)) {
     const lineage = deps.buildLineage();
     return {
@@ -285,7 +676,7 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     };
   }
 
-  // 1. Rollback `<entityId>` to revision `<N>`
+  // 12. Rollback `<entityId>` to revision `<N>`
   const rollbackMatch = message.match(/\b(?:rollback|restore|revert)\b.*?\b(?:rev(?:ision)?\s*#?(\d+))\b/i);
   if (rollbackMatch) {
     const targetRev = Number(rollbackMatch[1]);
@@ -307,13 +698,13 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     reloadAllControlPlaneStores(deps);
     const revisions = systemConfig.history(entity.domainId, entity.kind, entity.entityId);
     return {
-      reply: `Rolled back **${restored.entityId}** (\`${restored.kind}\`) to revision **#${targetRev}** → created revision **#${restored.revision}** and hot-reloaded the live runtime.`,
+      reply: `Rolled back **${restored.entityId}** (\`${restored.kind}\`) to revision **#${targetRev}** → created revision **#${restored.revision}** and reloaded all control-plane stores.`,
       cards: [{ kind: "system_history", domainId: entity.domainId, entityKind: entity.kind, entityId: entity.entityId, revisions }],
       suggestedPrompts: ["Show system catalog", "Show health & drift", "Export tenant bundle"],
     };
   }
 
-  // 2. Publish / Set Draft a virtual model directly from chat
+  // 13. Publish / Set Draft a virtual model directly from chat
   const statusMatch = message.match(/\b(publish|set\s+draft|draft)\b\s+([a-z][a-z0-9_.-]{2,80})/i);
   if (statusMatch) {
     const verb = statusMatch[1]!.toLowerCase();
@@ -331,13 +722,13 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     }
   }
 
-  // 3. Revision history for a specific entity
+  // 14. Revision history for a specific entity
   if (/\b(history|revisions?|versions?|audit|diff)\b/.test(lower)) {
     const entity = findMatchingEntity(message, allEntities);
     if (entity) {
       const revisions = systemConfig.history(entity.domainId, entity.kind, entity.entityId);
       return {
-        reply: `Showing **${revisions.length}** immutable revision(s) for **${entity.entityId}** (\`${entity.kind}\`) in \`system_entity_revisions\`. Click any earlier revision to roll back atomically.`,
+        reply: `Showing **${revisions.length}** immutable revision(s) for **${entity.entityId}** (\`${entity.kind}\`) in \`system_entity_revisions\`. Click any earlier revision to roll back as a new revision.`,
         cards: [{ kind: "system_history", domainId: entity.domainId, entityKind: entity.kind, entityId: entity.entityId, revisions }],
         suggestedPrompts: ["Show system catalog", "Export tenant bundle", "Show health & drift"],
       };
@@ -353,11 +744,11 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     }
   }
 
-  // 4. Export / Import tenant bundle
+  // 15. Export / Import tenant bundle
   if (/\b(export|backup|promote|bundle|snapshot)\b/.test(lower) && !/\bimport\b/.test(lower)) {
     const bundle = systemConfig.exportTenantBundle();
     return {
-      reply: `Exported tenant **${bundle.tenantId}** (\`${bundle.entities.length}\` config entities, SHA-256 digest \`${bundle.bundleDigest.slice(0, 12)}\`). Download this bundle to promote configs from dev → staging → prod.`,
+      reply: `Exported tenant **${bundle.tenantId}** (\`${bundle.entities.length}\` config entities, SHA-256 digest \`${bundle.bundleDigest.slice(0, 12)}\`). Credentials stored in Secret Vault are referenced by \`secret://vault/<key>\` ID only.`,
       cards: [{ kind: "system_bundle", bundle, mode: "export" }],
       suggestedPrompts: ["Import tenant bundle", "Show system catalog", "Show health & drift"],
     };
@@ -366,17 +757,17 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
   if (/\bimport\b/.test(lower) && /\b(bundle|config|tenant|json)\b/.test(lower)) {
     const bundle = systemConfig.exportTenantBundle();
     return {
-      reply: "Upload a `.json` tenant bundle (or paste it below) to validate its SHA-256 checksum, atomically upsert into `system_entities`, and hot-reload all stores.",
+      reply: "Upload a `.json` tenant bundle (or paste it below) to validate its SHA-256 checksum, upsert into `system_entities`, and reload all stores.",
       cards: [{ kind: "system_bundle", bundle, mode: "import" }],
       suggestedPrompts: ["Show system catalog", "Show health & drift"],
     };
   }
 
-  // 5. System DB Schema / ER metadata (dogfooding view)
+  // 16. System DB Schema / ER metadata (dogfooding view)
   if (/\b(schema|table|ddl|er\b|database|db|postgres|sqlite|metadata)\b/.test(lower)) {
     const meta = systemConfig.schemaMetadata();
     return {
-      reply: `All control-plane configurations for tenant **${systemConfig.tenantId}** live in the unified \`system\` DB schema (\`system_entities\` + \`system_entity_revisions\`), keyed by \`tenant_id\` for clean multi-tenant isolation & Postgres RLS.`,
+      reply: `All control-plane configurations for tenant **${systemConfig.tenantId}** live in the unified \`system\` DB schema (\`system_entities\` + \`system_entity_revisions\`), keyed by \`tenant_id\`.`,
       cards: [{
         kind: "system_schema",
         tenantId: systemConfig.tenantId,
@@ -389,7 +780,7 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
     };
   }
 
-  // 6. Health & Schema Drift across all domains
+  // 17. Health & Schema Drift across all domains
   if (/\b(health|drift|status|check|validate|diagnostics?)\b/.test(lower)) {
     const driftIssues: Array<{ domainId: string; modelId: string; message: string }> = [];
     const domains = DOMAIN_PACKS.map((pack) => {
@@ -427,7 +818,7 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
   return {
     reply: filterKind
       ? `Showing **${filtered.length}** \`${filterKind}\` config(s) stored in \`system_entities\` for tenant **${systemConfig.tenantId}**.`
-      : `Tenant **${systemConfig.tenantId}** has **${allEntities.length}** configuration entities and **${systemConfig.countRevisions()}** revisions stored in the unified \`system\` DB schema. You can also run compound commands like: \`Add an approval rule for funding.transfer.execute@1.0.0 above $5,000 routing to Maya Patel (Risk Lead) with 10m SLA, then export tenant bundle\`.`,
+      : `Tenant **${systemConfig.tenantId}** has **${allEntities.length}** configuration entities and **${systemConfig.countRevisions()}** revisions in \`system_entities\`. Type **\`help\`** to see every chat command (SSO/CIAM, RBAC, Secret Vault, cURL import, \`smass\` models, \`sphoton\` exposures, MCP, approval rules & decisions, rollback, and bundles).`,
     cards: [{
       kind: "system_catalog",
       tenantId: systemConfig.tenantId,
@@ -436,24 +827,26 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
       ...(filterKind ? { filterKind } : {}),
     }],
     suggestedPrompts: [
-      "Add an approval rule for funding.transfer.execute@1.0.0 above $5,000 routing to Maya Patel (Risk Lead) with 10m SLA, then export tenant bundle",
+      "Help",
       "Show UX to data model to tools lineage",
+      "Show identity and vault",
       "Show approval loop",
-      "Show system DB schema",
     ],
   };
 }
 
 function splitCompoundClauses(message: string): string[] {
+  // Never split inside a pasted cURL command!
+  if (looksLikeCurlCommand(message)) return [message.trim()];
   const parts = message
-    .split(/(?:\s*;\s*|\s*,?\s+\band\s+then\s+|\s*,?\s+\bthen\s+|\s*,\s*and\s+(?=(?:show|export|import|check|publish|draft|rollback|restore|escalate|add|create|delete|remove)\b))/i)
+    .split(/(?:\s*;\s*|\s*,?\s+\band\s+then\s+|\s*,?\s+\bthen\s+|\s*,\s*and\s+(?=(?:show|export|import|check|publish|draft|rollback|restore|escalate|approve|deny|add|create|delete|remove|store|map|configure|expose|hide|enable|disable|switch)\b))/i)
     .map((p) => p.trim())
     .filter((p) => p.length >= 3);
-  return parts.length > 1 ? parts.slice(0, 5) : [message.trim()];
+  return parts.length > 1 ? parts.slice(0, 6) : [message.trim()];
 }
 
 const llmPlanSchema = z.object({
-  steps: z.array(z.string().trim().min(3).max(400)).min(1).max(5),
+  steps: z.array(z.string().trim().min(3).max(400)).min(1).max(6),
 });
 
 export function handleSystemCopilotMessage(message: string, deps: SystemCopilotDeps): SystemCopilotResponse {
@@ -473,16 +866,10 @@ export function handleSystemCopilotMessage(message: string, deps: SystemCopilotD
   return {
     reply: `Executed **${clauses.length}-step** System Config plan:\n${replies.join("\n")}`,
     cards,
-    suggestedPrompts: [...new Set([...suggestedPrompts, "Show system catalog", "Show approval loop"])].slice(0, 4),
+    suggestedPrompts: [...new Set([...suggestedPrompts, "Show system catalog", "Help"])].slice(0, 4),
   };
 }
 
-/**
- * Async compound System Config Copilot:
- * - Splits & executes deterministic compound plans immediately when clear multi-step clauses exist.
- * - When a live LLM gateway is configured and a complex/free-form request does not match a simple
- *   command, asks the LLM to decompose it into structured System Config Copilot steps before execution.
- */
 export async function handleSystemCopilotMessageAsync(
   message: string,
   deps: SystemCopilotDeps,
@@ -490,7 +877,8 @@ export async function handleSystemCopilotMessageAsync(
   const clauses = splitCompoundClauses(message);
   const looksActionable =
     clauses.length > 1 ||
-    /\b(approval\s+rule|approval\s+resolver|escalate|lineage|approval\s*loop|rollback|restore|publish|draft|history|export|import|schema|health|drift|catalog)\b/i.test(message);
+    looksLikeCurlCommand(message) ||
+    /\b(help|commands?|secret|workforce\s*sso|customer\s*ciam|map\s+(?:sso\s+)?group|remove\s+(?:sso\s+)?group|poc\s*demo|enforce\s+auth|mcp|expose\s+field|hide\s+field|virtual\s+model|vdm|approve\s+apr_|deny\s+apr_|approval\s+rule|approval\s+resolver|escalate|lineage|approval\s*loop|rollback|restore|publish|draft|history|export|import|schema|health|drift|catalog|identity|vault)\b/i.test(message);
 
   if (!looksActionable && deps.gateway && deps.dataDir) {
     try {
@@ -499,18 +887,21 @@ export async function handleSystemCopilotMessageAsync(
       timer.unref();
       try {
         const systemPrompt = [
-          "Decompose the operator's System Config request into 1 to 4 concise, executable command strings.",
+          "Decompose the operator's System Config request into 1 to 5 concise, executable command strings.",
           "Allowed command patterns:",
+          '- "Switch to POC demo mode" or "Enable enterprise auth enforcement"',
+          '- "Configure workforce SSO provider <okta|entra_id|ping|oidc_generic> issuer <url> clientId <id>"',
+          '- "Configure customer CIAM provider <host_signed_jwt|auth0|cognito|oidc_ciam> issuer <url> claim <claim>"',
+          '- "Map SSO group <group> to <roles> for <domains>" or "Remove SSO group <group>"',
+          '- "Store secret <key> = <value> label <label>" or "Delete secret <key>"',
+          '- "Create virtual model <domain.name> from <toolRef> with fields <f1, f2>"',
+          '- "Publish <modelId>" or "Set draft <modelId>" or "Delete virtual model <modelId>"',
+          '- "Expose field <toolRef> <outputPath> as <Label> in <domain>" or "Hide field <toolRef> <outputPath> in <domain>"',
+          '- "Enable MCP tool <toolRef>" or "Disable MCP tool <toolRef>"',
           '- "Add an approval rule for <toolRef> above $<amount> routing to <Name> (<Role>) with <N>m SLA"',
-          '- "Delete approval rule for <toolRef>"',
-          '- "Publish <modelId>" or "Set draft <modelId>"',
+          '- "Approve <apr_id> comment <text>" or "Deny <apr_id> reason <text>" or "Escalate <apr_id>"',
           '- "Rollback <entityId> to revision <N>"',
-          '- "Escalate pending approval"',
-          '- "Show UX to data model to tools lineage"',
-          '- "Show approval loop"',
-          '- "Show health & drift"',
-          '- "Export tenant bundle"',
-          '- "Show system catalog"',
+          '- "Show UX to data model to tools lineage" / "Show approval loop" / "Show identity and vault" / "Show health & drift" / "Export tenant bundle"',
           'Return JSON: { "steps": ["..."] }',
         ].join("\n");
         const raw = await callConfiguredLlmJson(deps.gateway, deps.dataDir, systemPrompt, message, controller.signal);
