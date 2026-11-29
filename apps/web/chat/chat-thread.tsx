@@ -186,7 +186,19 @@ export function Chat({
     if (pausedTurn.current === id) return;
 
     const interaction = new AbortController();
+    let pinnedToBottom = true;
+    let lastObservedHeight = scroll.scrollHeight;
+    const syncBottomPin = () => {
+      // Only update pin state when user scrolled (ignore height growth from newly hydrating cards)
+      if (scroll.scrollHeight !== lastObservedHeight) {
+        lastObservedHeight = scroll.scrollHeight;
+        return;
+      }
+      pinnedToBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+    };
     const observer = new ResizeObserver(() => {
+      lastObservedHeight = scroll.scrollHeight;
+      if (!restoring && !pinnedToBottom) return;
       // Leave the question in view when the reply fits. Otherwise reveal the end above the composer.
       const top = restoring ? scroll.scrollHeight - scroll.clientHeight
         : Math.ceil(scroll.scrollTop + message.getBoundingClientRect().bottom - scroll.getBoundingClientRect().bottom + 8);
@@ -203,6 +215,7 @@ export function Chat({
       observer.observe(list);
       observer.observe(scroll);
     }
+    scroll.addEventListener("scroll", syncBottomPin, { passive: true, signal: interaction.signal });
     for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
       scroll.addEventListener(event, pause, { passive: true, signal: interaction.signal });
     }

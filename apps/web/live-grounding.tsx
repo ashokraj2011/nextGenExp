@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import type { Progress } from "../../packages/contracts/api";
 import { RichText } from "./markdown";
@@ -65,10 +65,12 @@ export function StreamingRichText({
   text,
   live,
   className,
+  onStreamComplete,
 }: {
   text: string;
   live: boolean;
   className?: string;
+  onStreamComplete?: () => void;
 }) {
   const [visibleCount, setVisibleCount] = useState(() => {
     if (!live) return Number.MAX_SAFE_INTEGER;
@@ -77,9 +79,18 @@ export function StreamingRichText({
     }
     return Math.min(text.length, 16);
   });
+  const notifiedRef = useRef(false);
+  const completeCallbackRef = useRef(onStreamComplete);
+  completeCallbackRef.current = onStreamComplete;
 
   useEffect(() => {
-    if (!live || visibleCount >= text.length) return;
+    if (!live || visibleCount >= text.length) {
+      if (!notifiedRef.current) {
+        notifiedRef.current = true;
+        completeCallbackRef.current?.();
+      }
+      return;
+    }
     const timer = window.setInterval(() => {
       setVisibleCount((curr) => {
         if (curr >= text.length) {

@@ -2017,11 +2017,20 @@
 /* Customer 360 Next Best Action Companion Card */
 .editorial-thread .nba-companion-card {
   position: relative;
-  background: linear-gradient(180deg, #fafdfb 0%, #ffffff 100%);
-  border: 1px solid var(--teal-border);
+  background: var(--card-surface);
+  border: 1px solid var(--card-border-rest);
   border-top: 3px solid var(--teal);
+  border-radius: var(--card-radius-outer);
+  box-shadow: var(--card-shadow-rest);
   display: grid;
   gap: 8px;
+  transition:
+    border-color 180ms var(--motion-ease-hover),
+    box-shadow 180ms var(--motion-ease-hover);
+}
+.editorial-thread .nba-companion-card:hover {
+  border-color: var(--card-border-hover);
+  border-top-color: var(--teal);
 }
 .nba-companion-top {
   display: flex;
@@ -2083,12 +2092,20 @@
   position: relative;
   margin-top: 10px;
   padding: 14px 16px;
-  border-radius: 14px;
-  background: linear-gradient(180deg, #f9fbfa 0%, #ffffff 100%);
-  border: 1px solid var(--line-strong);
+  border-radius: var(--card-radius-outer);
+  background: var(--card-surface);
+  border: 1px solid var(--card-border-rest);
   border-left: 3px solid var(--teal);
+  box-shadow: var(--card-shadow-rest);
   display: grid;
   gap: 12px;
+  transition:
+    border-color 180ms var(--motion-ease-hover),
+    box-shadow 180ms var(--motion-ease-hover);
+}
+.editorial-thread .contextual-continuity-card:hover {
+  border-color: var(--card-border-hover);
+  border-left-color: var(--teal);
 }
 .continuity-header {
   display: flex;
@@ -2111,7 +2128,7 @@
   font-size: .74rem;
   color: var(--muted);
   background: var(--paper);
-  border: 1px solid var(--line);
+  border: 1px solid var(--card-border-rest);
   border-radius: 999px;
   padding: 2px 10px;
 }
@@ -2164,17 +2181,27 @@
   gap: 10px;
   width: 100%;
   padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
-  background: #ffffff;
+  border-radius: var(--card-radius-inner);
+  border: 1px solid var(--card-border-rest);
+  background: var(--card-surface);
   color: var(--ink);
   text-align: left;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease;
+  transition:
+    border-color 160ms var(--motion-ease-hover),
+    background-color 160ms var(--motion-ease-hover),
+    box-shadow 180ms var(--motion-ease-hover),
+    transform 160ms var(--motion-ease-hover);
 }
 .continuity-item-btn:hover:not(:disabled) {
-  border-color: var(--teal-border);
+  border-color: var(--card-border-hover);
   background: var(--teal-pale);
+  box-shadow: var(--card-shadow-hover);
+  transform: translateY(-2px);
+}
+.continuity-item-btn:active:not(:disabled) {
+  transform: scale(0.985);
+  transition-duration: 100ms;
 }
 .continuity-item-btn:disabled {
   opacity: .6;
@@ -2215,21 +2242,33 @@
 .continuity-item-arrow {
   flex-shrink: 0;
   color: var(--teal-dark);
+  transition: transform 160ms var(--motion-ease-hover);
+}
+.continuity-item-btn:hover:not(:disabled) .continuity-item-arrow {
+  transform: translate(1px, -1px);
 }
 .continuity-open-thread {
   flex-shrink: 0;
   padding: 0 10px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
+  border-radius: var(--card-radius-inner);
+  border: 1px solid var(--card-border-rest);
   background: var(--paper);
   color: var(--muted);
   font-size: .74rem;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    border-color 160ms var(--motion-ease-hover),
+    color 160ms var(--motion-ease-hover),
+    transform 100ms var(--motion-ease-hover);
 }
 .continuity-open-thread:hover:not(:disabled) {
-  border-color: var(--teal-border);
+  border-color: var(--card-border-hover);
   color: var(--teal-dark);
+  transform: translateY(-2px);
+}
+.continuity-open-thread:active:not(:disabled) {
+  transform: scale(0.985);
 }
 .continuity-else {
   display: flex;
@@ -2237,7 +2276,7 @@
   align-items: center;
   gap: 8px;
   padding-top: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--card-border-rest);
 }
 .continuity-else-label {
   font-size: .78rem;
@@ -2251,19 +2290,29 @@
 }
 .continuity-chip {
   padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--line-strong);
+  border-radius: var(--card-radius-inner);
+  border: 1px solid var(--card-border-rest);
   background: var(--paper);
   color: var(--ink);
   font-size: .78rem;
   font-weight: 500;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition:
+    border-color 160ms var(--motion-ease-hover),
+    background-color 160ms var(--motion-ease-hover),
+    box-shadow 160ms var(--motion-ease-hover),
+    transform 160ms var(--motion-ease-hover);
 }
 .continuity-chip:hover:not(:disabled) {
-  border-color: var(--teal-border);
+  border-color: var(--card-border-hover);
   background: var(--teal-pale);
   color: var(--teal-dark);
+  box-shadow: var(--card-shadow-rest);
+  transform: translateY(-2px);
+}
+.continuity-chip:active:not(:disabled) {
+  transform: scale(0.985);
+  transition-duration: 100ms;
 }
 .editorial-thread .compare-column {
   background: var(--paper);

@@ -24,6 +24,7 @@ import { PortfolioSnapshotBlock } from "./portfolio-snapshot";
 import { InlineGovernedEditBar } from "./inline-governed-edit";
 import { GoalProgressDetails } from "./goal-progress";
 import { StreamingRichText } from "./live-grounding";
+import { LiveCardHandoffContext, staggerIndexStyle, useCardEntrance } from "./chat/card-motion";
 import { VerifiedProvenanceBadge } from "./verified-provenance";
 import { DepositConfirmation } from "./workspace-actions";
 
@@ -550,14 +551,35 @@ function ContentBlock({ block, form, onAction }: {
   );
 }
 
+function SurfaceMotionChild({ index, children }: { index: number; children: ReactNode }) {
+  const { mounted, visible, liveMotion } = useCardEntrance();
+  if (!mounted) return null;
+  const className = liveMotion
+    ? "surface-child card-motion-enter" + (visible ? " is-visible" : "")
+    : "surface-child";
+  return (
+    <div className={className} style={liveMotion ? staggerIndexStyle(index) : undefined}>
+      {children}
+    </div>
+  );
+}
+
 function Introduction({ intro, question, partial }: { intro: string; question: string | null; partial: boolean }) {
   const { balanceComparison, completedFunding } = useContext(SurfaceActions);
   const liveReply = useContext(LiveReplyContext);
-  if (completedFunding) return null;
+  const { notifyTextDone } = useContext(LiveCardHandoffContext);
   const genericComparisonIntro = /^(?:(?:Hi [^,]+,|Thanks for asking, [^—]+ —)\s*)?here[’']s (?:how the terms compare|a comparison)\.$/i;
-  const showIntro = Boolean(intro.trim()) && (!balanceComparison || !genericComparisonIntro.test(intro.trim()));
+  const showIntro = !completedFunding && Boolean(intro.trim()) && (!balanceComparison || !genericComparisonIntro.test(intro.trim()));
+
+  useEffect(() => {
+    if (completedFunding || question || !showIntro) notifyTextDone();
+  }, [completedFunding, question, showIntro, notifyTextDone]);
+
+  if (completedFunding) return null;
   return <>
-    {question ? <p className="clarification">{question}</p> : showIntro && <StreamingRichText text={intro} live={liveReply} className="experience-intro" />}
+    {question ? <p className="clarification">{question}</p> : showIntro && (
+      <StreamingRichText text={intro} live={liveReply} className="experience-intro" onStreamComplete={notifyTextDone} />
+    )}
     {partial && <p className="partial-result">Some matching content is unavailable.</p>}
   </>;
 }
@@ -589,7 +611,9 @@ const pznCatalog = new Catalog<ReactCatalogComponent>(PZN_CATALOG_ID, "1.0", [
     return (
       <div className={surfaceClass({ ...props, preview })} data-renderer="a2ui">
         <Introduction intro={props.intro} question={props.question} partial={props.partial} />
-        {content.map(({ id, basePath }) => <div className="surface-child" key={id}>{buildChild(id, basePath)}</div>)}
+        {content.map(({ id, basePath }, index) => (
+          <SurfaceMotionChild key={id} index={index}>{buildChild(id, basePath)}</SurfaceMotionChild>
+        ))}
         <SurfaceFollowUps>{followUps.map(({ id, basePath }) => <div key={id}>{buildChild(id, basePath)}</div>)}</SurfaceFollowUps>
       </div>
     );
@@ -739,9 +763,11 @@ function CanonicalFallback({ experience, enabled }: { experience: ChatSurface; e
   useEffect(() => rendered.current(experienceId, true, experience.previewTurnId), [experienceId, experience.previewTurnId]);
   return <div className={surfaceClass({ ...experience, preview })} data-renderer="fallback">
     <Introduction intro={experience.intro} question={experience.question} partial={experience.partial} />
-    {experience.blocks.map((block, index) => <div className="surface-child" key={index}>
-      <ContentBlock block={block} form={{ experienceId, componentId: "block_" + (index + 1), enabled }} />
-    </div>)}
+    {experience.blocks.map((block, index) => (
+      <SurfaceMotionChild key={index} index={index}>
+        <ContentBlock block={block} form={{ experienceId, componentId: "block_" + (index + 1), enabled }} />
+      </SurfaceMotionChild>
+    ))}
     <SurfaceFollowUps>
       {experience.actions.filter(({ componentId }) => !hiddenActionComponents.includes(componentId)).map(({ actionId, componentId, label }) => (
         <button key={actionId} type="button" className="follow-up" disabled={!enabled} onClick={() => (

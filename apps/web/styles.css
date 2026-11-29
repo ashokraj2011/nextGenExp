@@ -22,6 +22,26 @@
   --link-blue: #1d3986;
   --link-blue-hover: #132454;
   --radius: 20px;
+
+  /* Conversational UI Motion Tokens (GPU-composited transform + opacity only) */
+  --motion-duration-card: 350ms;
+  --motion-duration-fade: 250ms;
+  --motion-ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-ease-hover: cubic-bezier(0.2, 0, 0, 1);
+  --motion-offset-y: 14px;
+  --motion-scale-start: 0.975;
+  --motion-stagger-step: 60ms;
+  --motion-stagger-cap: 300ms;
+  --motion-handoff-pause: 150ms;
+
+  /* Conversational Card Surface & Elevation Tokens (Light Mode) */
+  --card-surface: #ffffff;
+  --card-border-rest: rgba(0, 0, 0, 0.08);
+  --card-border-hover: rgba(0, 0, 0, 0.16);
+  --card-radius-outer: 14px;
+  --card-radius-inner: 8px;
+  --card-shadow-rest: 0 4px 16px -4px rgba(15, 23, 42, 0.06);
+  --card-shadow-hover: 0 8px 24px -4px rgba(15, 23, 42, 0.11);
 }
 
 *, *::before, *::after { box-sizing: border-box; }

@@ -2,7 +2,7 @@
  * Chat message primitives: StarterPrompts, UserMessage, NbaCompanionCard, AssistantMessage.
  * Extracted from `apps/web/main.tsx` for clean UI separation of concerns.
  */
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import {
   ArrowUpRight, BookOpenText, Check, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, MapPin,
@@ -24,6 +24,7 @@ import { LiveGroundingBar } from "../live-grounding";
 import { ExpertiseTurnBanner } from "../nextgen-chat-features";
 import { ReasoningPanel } from "../reasoning-panel";
 import { LiveReplyContext } from "../surface";
+import { LiveCardHandoffContext, staggerIndexStyle, useCardEntrance } from "./card-motion";
 import { ConversationControls, homeGoalPrompt, timeFormat } from "./chat-context";
 
 export function StarterPrompts({ disabled, adminChat }: { disabled: boolean; adminChat: boolean }) {
@@ -230,7 +231,9 @@ export function NbaCompanionCard({ nba, personaId, disabled, arbitratedBySphoton
 }) {
   const [dismissed, setDismissed] = useState(false);
   const [dismissing, setDismissing] = useState(false);
+  const { mounted, visible, liveMotion } = useCardEntrance(60);
 
+  if (!mounted) return null;
   if (dismissed) {
     return (
       <p className="nba-dismissed-note" role="status">
@@ -254,8 +257,9 @@ export function NbaCompanionCard({ nba, personaId, disabled, arbitratedBySphoton
     }
   }
 
+  const motionClass = liveMotion ? " card-motion-enter" + (visible ? " is-visible" : "") : "";
   return (
-    <section className="content-card nba-companion-card" aria-label="Next best action">
+    <section className={"content-card nba-companion-card" + motionClass} aria-label="Next best action">
       <div className="nba-companion-top">
         <span className="nba-companion-kicker"><Sparkles size={13} aria-hidden="true" />{nba.kicker}</span>
         {arbitratedBySphoton && (
@@ -300,13 +304,18 @@ export function ContextualContinuitySection({
   onPreviewFunding: () => void;
   onSelectConversation?: (conversationId: string) => void;
 }) {
+  const { mounted, visible, liveMotion } = useCardEntrance();
   const hasRecent = continuity.recentTopics.length > 0;
   const hasPending = continuity.pendingItems.length > 0;
   const hasElse = continuity.somethingElse.length > 0;
-  if (!hasRecent && !hasPending && !hasElse) return null;
+  if (!mounted || (!hasRecent && !hasPending && !hasElse)) return null;
+
+  const cardMotionClass = liveMotion ? " card-motion-enter" + (visible ? " is-visible" : "") : "";
+  const itemMotionClass = liveMotion ? " card-stagger-item" + (visible ? " is-visible" : "") : "";
+  let itemIdx = 0;
 
   return (
-    <section className="content-card contextual-continuity-card" aria-label="Suggested topics and pending items">
+    <section className={"content-card contextual-continuity-card" + cardMotionClass} aria-label="Suggested topics and pending items">
       <div className="continuity-header">
         <span className="continuity-kicker">
           <Compass size={13} aria-hidden="true" />
@@ -326,33 +335,40 @@ export function ContextualContinuitySection({
               Continue a recent topic
             </div>
             <div className="continuity-list">
-              {continuity.recentTopics.map((item) => (
-                <div key={item.id} className="continuity-row">
-                  <button
-                    type="button"
-                    className="continuity-item-btn"
-                    disabled={disabled}
-                    onClick={() => onRunPrompt(item.prompt)}
+              {continuity.recentTopics.map((item) => {
+                const idx = itemIdx++;
+                return (
+                  <div
+                    key={item.id}
+                    className={"continuity-row" + itemMotionClass}
+                    style={liveMotion ? staggerIndexStyle(idx) : undefined}
                   >
-                    <span className="continuity-item-main">
-                      <span className="continuity-item-label">{item.label}</span>
-                      {item.detail && <span className="continuity-item-detail">{item.detail}</span>}
-                    </span>
-                    <ArrowUpRight size={14} className="continuity-item-arrow" aria-hidden="true" />
-                  </button>
-                  {item.conversationId && onSelectConversation && (
                     <button
                       type="button"
-                      className="continuity-open-thread"
+                      className="continuity-item-btn"
                       disabled={disabled}
-                      title="Open original conversation thread"
-                      onClick={() => onSelectConversation(item.conversationId!)}
+                      onClick={() => onRunPrompt(item.prompt)}
                     >
-                      Open
+                      <span className="continuity-item-main">
+                        <span className="continuity-item-label">{item.label}</span>
+                        {item.detail && <span className="continuity-item-detail">{item.detail}</span>}
+                      </span>
+                      <ArrowUpRight size={14} className="continuity-item-arrow" aria-hidden="true" />
                     </button>
-                  )}
-                </div>
-              ))}
+                    {item.conversationId && onSelectConversation && (
+                      <button
+                        type="button"
+                        className="continuity-open-thread"
+                        disabled={disabled}
+                        title="Open original conversation thread"
+                        onClick={() => onSelectConversation(item.conversationId!)}
+                      >
+                        Open
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -364,27 +380,31 @@ export function ContextualContinuitySection({
               Pending items to review
             </div>
             <div className="continuity-list">
-              {continuity.pendingItems.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="continuity-item-btn"
-                  disabled={disabled}
-                  onClick={() => {
-                    if (item.actionKind === "preview_funding") onPreviewFunding();
-                    else onRunPrompt(item.prompt);
-                  }}
-                >
-                  <span className="continuity-item-main">
-                    <span className="continuity-item-top">
-                      <span className="continuity-item-label">{item.label}</span>
-                      {item.badge && <span className="continuity-badge">{item.badge}</span>}
+              {continuity.pendingItems.map((item) => {
+                const idx = itemIdx++;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={"continuity-item-btn" + itemMotionClass}
+                    style={liveMotion ? staggerIndexStyle(idx) : undefined}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (item.actionKind === "preview_funding") onPreviewFunding();
+                      else onRunPrompt(item.prompt);
+                    }}
+                  >
+                    <span className="continuity-item-main">
+                      <span className="continuity-item-top">
+                        <span className="continuity-item-label">{item.label}</span>
+                        {item.badge && <span className="continuity-badge">{item.badge}</span>}
+                      </span>
+                      {item.detail && <span className="continuity-item-detail">{item.detail}</span>}
                     </span>
-                    {item.detail && <span className="continuity-item-detail">{item.detail}</span>}
-                  </span>
-                  <ArrowUpRight size={14} className="continuity-item-arrow" aria-hidden="true" />
-                </button>
-              ))}
+                    <ArrowUpRight size={14} className="continuity-item-arrow" aria-hidden="true" />
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}
@@ -394,17 +414,21 @@ export function ContextualContinuitySection({
         <div className="continuity-else">
           <span className="continuity-else-label">Looking for something else?</span>
           <div className="continuity-else-chips">
-            {continuity.somethingElse.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="continuity-chip"
-                disabled={disabled}
-                onClick={() => onRunPrompt(item.prompt)}
-              >
-                {item.label}
-              </button>
-            ))}
+            {continuity.somethingElse.map((item) => {
+              const idx = itemIdx++;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={"continuity-chip" + itemMotionClass}
+                  style={liveMotion ? staggerIndexStyle(idx) : undefined}
+                  disabled={disabled}
+                  onClick={() => onRunPrompt(item.prompt)}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
@@ -495,12 +519,31 @@ export function AssistantMessage() {
   } = useContext(ConversationControls);
   const element = useRef<HTMLDivElement>(null);
   const [arrivedLive] = useState(turn?.status === "working");
+  const isLiveReply = arrivedLive && !adminChat;
+  const [introTextDone, setIntroTextDone] = useState(!isLiveReply);
   const [arbOpen, setArbOpen] = useState(false);
   const [dismissedNbaId, setDismissedNbaId] = useState<string>();
   const turnId = turn?.id;
   const latestId = latest?.id;
   const replyReady = Boolean(turn && (turn.status !== "working" || turn.previewExperience));
   const goalSourceTurnId = turn?.goalScenario?.sourceTurnId;
+  const notifyTextDone = useCallback(() => setIntroTextDone(true), []);
+  const hasStreamingIntro = Boolean(
+    turn?.experience?.intro?.trim() && !turn.experience.question,
+  );
+  useEffect(() => {
+    if (!isLiveReply) {
+      setIntroTextDone(true);
+      return;
+    }
+    if (turn?.status === "completed" && !hasStreamingIntro) {
+      setIntroTextDone(true);
+    }
+  }, [isLiveReply, turn?.status, hasStreamingIntro]);
+  const handoffContext = useMemo(
+    () => ({ live: isLiveReply, textDone: introTextDone, notifyTextDone }),
+    [isLiveReply, introTextDone, notifyTextDone],
+  );
   useEffect(() => {
     if (!element.current || !turnId || turnId !== latestId) return;
     return followTurn(turnId, element.current, replyReady, goalSourceTurnId);
@@ -573,12 +616,14 @@ export function AssistantMessage() {
           {!adminChat && turn.status === "completed" && (
             <ExpertiseTurnBanner mode={expertiseMode} turn={turn} />
           )}
-          <LiveReplyContext.Provider value={arrivedLive && !adminChat}>
-            {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
+          <LiveReplyContext.Provider value={isLiveReply}>
+            <LiveCardHandoffContext.Provider value={handoffContext}>
+              {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
+              {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
+              {!recommendation && companion}
+              {continuityCard}
+            </LiveCardHandoffContext.Provider>
           </LiveReplyContext.Provider>
-          {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
-          {!recommendation && companion}
-          {continuityCard}
 
           {turn.status === "completed" && latest?.id === turn.id && <span className="sr-only" role="status">Response ready.</span>}
           {(turn.status === "failed" || turn.status === "cancelled") && latest?.id === turn.id && (

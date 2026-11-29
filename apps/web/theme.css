@@ -67,6 +67,13 @@
   --teal-border: #2a5330;
   --link-blue: #82b4ff;
   --link-blue-hover: #b0d0ff;
+
+  /* Conversational Card Surface & Elevation Tokens (Dark Mode) */
+  --card-surface: rgba(255, 255, 255, 0.03);
+  --card-border-rest: rgba(255, 255, 255, 0.08);
+  --card-border-hover: rgba(255, 255, 255, 0.18);
+  --card-shadow-rest: 0 4px 16px -4px rgba(0, 0, 0, 0.28);
+  --card-shadow-hover: 0 8px 24px -4px rgba(0, 0, 0, 0.40);
 }
 
 :root[data-theme="dark"] :focus-visible {
@@ -98,6 +105,13 @@
   --teal-border: #2a5330;
   --link-blue: #82b4ff;
   --link-blue-hover: #b0d0ff;
+
+  /* Conversational Card Surface & Elevation Tokens (Dark Mode) */
+  --card-surface: rgba(255, 255, 255, 0.03);
+  --card-border-rest: rgba(255, 255, 255, 0.08);
+  --card-border-hover: rgba(255, 255, 255, 0.18);
+  --card-shadow-rest: 0 4px 16px -4px rgba(0, 0, 0, 0.28);
+  --card-shadow-hover: 0 8px 24px -4px rgba(0, 0, 0, 0.40);
 }
 
 :root[data-theme="dark"] .help-page {
@@ -418,22 +432,38 @@
 :root[data-theme="dark"] .editorial-thread .nba-companion-card,
 :root[data-theme="dark"] .editorial-thread .contextual-continuity-card,
 :root[data-theme="dark"] .suggested-next-step {
-  background: linear-gradient(180deg, #16261a 0%, #161c18 100%);
-  border-color: var(--teal-border);
+  background: var(--card-surface);
+  border-color: var(--card-border-rest);
+  box-shadow: var(--card-shadow-rest);
+}
+:root[data-theme="dark"] .editorial-thread .nba-companion-card {
+  border-top-color: var(--teal);
+}
+:root[data-theme="dark"] .editorial-thread .contextual-continuity-card {
+  border-left-color: var(--teal);
+}
+:root[data-theme="dark"] .editorial-thread .nba-companion-card:hover {
+  border-color: var(--card-border-hover);
+  border-top-color: var(--teal);
+}
+:root[data-theme="dark"] .editorial-thread .contextual-continuity-card:hover {
+  border-color: var(--card-border-hover);
+  border-left-color: var(--teal);
 }
 
 :root[data-theme="dark"] .continuity-item-btn,
 :root[data-theme="dark"] .continuity-chip,
 :root[data-theme="dark"] .continuity-open-thread {
-  background: #19221c;
-  border-color: var(--line-strong);
+  background: var(--card-surface);
+  border-color: var(--card-border-rest);
   color: var(--ink);
 }
 
 :root[data-theme="dark"] .continuity-item-btn:hover:not(:disabled),
-:root[data-theme="dark"] .continuity-chip:hover:not(:disabled) {
-  background: var(--teal-pale);
-  border-color: var(--teal-border);
+:root[data-theme="dark"] .continuity-chip:hover:not(:disabled),
+:root[data-theme="dark"] .continuity-open-thread:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--card-border-hover);
 }
 
 :root[data-theme="dark"] .editorial-thread .follow-up,

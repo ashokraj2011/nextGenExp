@@ -1,8 +1,8 @@
 .editorial-thread {
-  --reply-radius: clamp(18px, 3vw, 24px);
-  --reply-inset: clamp(18px, 3vw, 26px);
-  --reply-border: color-mix(in srgb, var(--ink) 10%, var(--surface));
-  --reply-shadow: 0 2px 5px -4px rgb(15 30 20 / 18%), 0 10px 26px -18px rgb(15 30 20 / 22%);
+  --reply-radius: var(--card-radius-outer, 14px);
+  --reply-inset: clamp(16px, 2.5vw, 22px);
+  --reply-border: var(--card-border-rest, rgba(0, 0, 0, 0.08));
+  --reply-shadow: var(--card-shadow-rest, 0 4px 16px -4px rgba(15, 23, 42, 0.06));
 }
 
 /* Match the geometry of the first card while the reply is being prepared. */
@@ -26,8 +26,30 @@
   padding: var(--reply-inset);
   border: 1px solid var(--reply-border);
   border-radius: var(--reply-radius);
-  background: var(--surface);
+  background: var(--card-surface, var(--surface));
   box-shadow: var(--reply-shadow);
+  transition:
+    border-color 180ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1)),
+    box-shadow 180ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1));
+}
+.editorial-thread .experience-flow:not(.published-ui) .content-card:hover {
+  border-color: var(--card-border-hover, rgba(0, 0, 0, 0.16));
+}
+.editorial-thread .follow-up {
+  border-radius: var(--card-radius-inner, 8px);
+  transition:
+    border-color 160ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1)),
+    background-color 160ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1)),
+    box-shadow 160ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1)),
+    transform 160ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1));
+}
+.editorial-thread .follow-up:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: var(--card-shadow-rest);
+}
+.editorial-thread .follow-up:active:not(:disabled) {
+  transform: scale(0.985);
+  transition-duration: 100ms;
 }
 .reply-skeleton {
   position: relative;
@@ -213,22 +235,52 @@
     background: linear-gradient(105deg, transparent 28%, color-mix(in srgb, var(--surface) 64%, transparent) 50%, transparent 72%);
     animation: reply-sweep 2s ease-in-out infinite;
   }
-  .assistant-message[data-live-reply] .experience-flow > .surface-child,
-  .assistant-message[data-live-reply] .nba-companion-card {
-    animation: reply-arrive 260ms cubic-bezier(.2, .7, .25, 1) backwards;
+
+  /* GPU-composited card entrance (double-rAF .card-motion-enter -> .is-visible) */
+  .card-motion-enter {
+    opacity: 0;
+    transform: translate3d(0, var(--motion-offset-y, 14px), 0) scale(var(--motion-scale-start, 0.975));
+    transition:
+      opacity var(--motion-duration-fade, 250ms) var(--motion-ease-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+      transform var(--motion-duration-card, 350ms) var(--motion-ease-settle, cubic-bezier(0.16, 1, 0.3, 1));
+    transition-delay: calc(min(var(--index, 0), 5) * var(--motion-stagger-step, 60ms));
   }
-  .assistant-message[data-live-reply] .surface-child ~ .surface-child { animation-delay: 40ms; }
-  .assistant-message[data-live-reply] .surface-child ~ .surface-child ~ .surface-child,
-  .assistant-message[data-live-reply] .nba-companion-card { animation-delay: 80ms; }
-  .assistant-message[data-live-reply] .surface-child:focus-within { animation: none; }
+  .card-motion-enter.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+
+  /* Staggered child items inside multi-card lists / continuity panels (60ms step, 300ms cap) */
+  .card-stagger-item {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+    transition:
+      opacity var(--motion-duration-fade, 250ms) var(--motion-ease-settle, cubic-bezier(0.16, 1, 0.3, 1)),
+      transform var(--motion-duration-card, 350ms) var(--motion-ease-settle, cubic-bezier(0.16, 1, 0.3, 1));
+    transition-delay: calc(min(var(--index, 0), 5) * var(--motion-stagger-step, 60ms));
+  }
+  .card-stagger-item.is-visible {
+    opacity: 1;
+    transform: none;
+  }
+  .card-motion-enter:focus-within,
+  .card-stagger-item:focus-within {
+    transition-delay: 0ms;
+  }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .card-motion-enter,
+  .card-stagger-item {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
+}
+
 @keyframes reply-dot-wave {
   0%, 58%, 100% { transform: none; opacity: .45; }
   28% { transform: translateY(-3px); opacity: 1; }
-}
-@keyframes reply-arrive {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
 }
 @keyframes reply-sweep {
   from { transform: translateX(-100%); }
