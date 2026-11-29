@@ -159,6 +159,24 @@
   border-color: var(--line);
 }
 
+:root[data-theme="dark"] .admin-nav-filter,
+:root[data-theme="dark"] .admin-workspace-pill {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--card-border-rest);
+  color: var(--soft-ink);
+}
+
+:root[data-theme="dark"] .admin-workspace-pill:hover {
+  background: var(--teal-pale);
+  border-color: var(--teal-border);
+  color: var(--teal-dark);
+}
+
+:root[data-theme="dark"] .admin-nav-group-toggle:hover {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--ink);
+}
+
 :root[data-theme="dark"] .topbar,
 :root[data-theme="dark"] .topbar.unified-topbar,
 :root[data-theme="dark"] .administration-topbar,
