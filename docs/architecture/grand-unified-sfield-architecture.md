@@ -1,263 +1,230 @@
-# Grand Unified Architecture: The Self-Aware `sfield` Runtime
+# Grand Unified Architecture: The `sfield` Runtime
 
 > [!IMPORTANT]
-> **Core Thesis:** Modern enterprise AI applications break when treated as static stacks of hand-wired microservices, prompts, rules, and UI templates. Instead, this platform models the entire enterprise experience as a **governed physical field (`sfield`)** in which structured data models (**`smass`**), observable interactive UIs (**`sphoton`**), governed mutations (**force carriers & approvals**), and **safe self-evolution** all emerge from local, verifiable interactions obeying strict conservation laws.
+> **How to read this document:** This specification enforces a strict boundary between **Part I (Implemented & Verified Today)** and **Part II (Proposed Next-Phase Architecture)**. Nothing in Part I is aspirational — every component in Part I exists in code and is verified by automated tests (`194/194` passing). Everything in Part II is explicitly marked as **Proposed (Not Yet Built)**.
+
+**Core Thesis:** Rather than maintaining disconnected layers of hand-wired APIs, DTOs, rules, auth checks, and UI forms, this platform organizes enterprise AI capabilities around a **governed interaction field (`sfield`)**, structured semantic data models (**`smass`**), verified interactive UI projections (**`sphoton`**), and a unified versioned control-plane schema (**`system_entities`**). Part II extends this foundation into a **reflexive, self-aware runtime** that observes its own drift, friction, and governance tension to propose safe, approval-gated self-evolutions.
 
 ---
 
-## 1. The Physics-to-Systems Unified Ontology
+# PART I — IMPLEMENTED & VERIFIED TODAY
 
-Everything in the platform derives from five unified primitives. There are no disconnected "admin silos" or out-of-band prompt hacks — every domain capability and every control-plane configuration lives inside the same governed field.
+> [!NOTE]
+> **Scope of Part I:** All diagrams, flows, and invariants below reflect the live running codebase (`194/194` passing tests as of commit `ef7bdfc`). Where a production connector is currently backed by a local/mockable runtime implementation (e.g., SQLite vs Postgres, local AES-256-GCM key vs KMS, local HS256 JWT verifier vs external JWKS), that exact runtime state is explicitly called out in Section 3.
+
+## 1. Live System Architecture (Built Today)
 
 ```mermaid
 flowchart TB
-  subgraph OBS["Observers (Dual-Plane Identity)"]
-    CUST["Plane B: External Customer (CIAM / Host JWT)"]
-    EMP["Plane A: Workforce Employee (Okta / Entra SSO)"]
-    APPR["Plane A: Workforce Approver / Compliance"]
+  subgraph OBS["Observers — Dual-Plane Identity (Built Today)"]
+    CUST["Plane B: External Customer (Host Signed JWT / CIAM Config)"]
+    EMP["Plane A: Workforce Employee (SSO Config + RBAC Group Map)"]
+    APPR["Plane A: Workforce Approver (Approval Loop + Signed Callback)"]
   end
 
-  subgraph PHOTON["sphoton — Observable Light (UX & Dynamic UI)"]
-    EXP["Experience Composer & Surface Arbitration"]
-    DYN["Dynamic UI LLM (Constrained by Mutability Manifest)"]
-    INLINE["Inline Governed Edit & Live SSE Convergence"]
+  subgraph PHOTON["sphoton — Verified UI & Dynamic UI (Built Today)"]
+    EXP["Experience Composer & Verified Chat Cards"]
+    DYN["Dynamic UI LLM (Fed LlmUiCapabilityManifest)"]
+    INLINE["InlineGovernedEditBar + Live SSE Status Pill"]
   end
 
-  subgraph MASS["smass — Condensed Semantic Matter (Data Models)"]
-    VDM["Virtual Data Models (Flatten + 1:N Unnest + Zero-eval AST)"]
-    MUT["Field Mutability Graph (READ_ONLY vs UPDATABLE)"]
-    LIN["UX <-> Model <-> Tools Lineage & Drift Detector"]
+  subgraph MASS["smass — Virtual Data Models & Lineage (Built Today)"]
+    VDM["Virtual Models (Flatten + 1:N Unnest + Zero-eval AST + WHERE Rollups)"]
+    MUT["Field Mutability (READ_ONLY vs UPDATABLE)"]
+    LIN["UX -> Data Model -> Tools Lineage & Drift Detector"]
   end
 
-  subgraph FIELD["sfield — The Governed Field (Interaction Substrate)"]
-    SEL["SELECT Tools (1x Turn-Scoped Verified Read Cache)"]
-    UPD["UPDATE Tools (Digest-Bound Governed Writes)"]
-    RES["Approver Resolver Tool (approval.resolver.resolve)"]
-    VAULT["AES-256-GCM Secret Vault (secret://vault/...)"]
-    EXT["External APIs, MCP Server, A2A Agent Card"]
+  subgraph FIELD["sfield — Governed Tool Substrate (Built Today)"]
+    SEL["SELECT Tools (1x Turn-Scoped Read Cache)"]
+    UPD["UPDATE Tools (SHA-256 Digest + Single-Claim Execution)"]
+    RES["Approver Resolver Tool (approval.resolver.resolve@1.0.0)"]
+    DISP["Approval Dispatcher (HMAC Callbacks + SLA Escalation + SSE)"]
+    VAULT["AES-256-GCM Secret Vault (system_secrets -> secret://vault/...)"]
+    EXT["Integrations (cURL / Sample JSON), MCP Server, A2A Card"]
   end
 
-  subgraph MEM["Homoiconic Self-Memory (system DB Schema)"]
-    SYS["system_entities + system_entity_revisions"]
-    TENS["Reflexive Tension Sensor (Drift, SLA, UX Friction)"]
+  subgraph MEM["Control-Plane Storage — SQLite (Built Today)"]
+    SYS["system_entities + system_entity_revisions (Atomic Rollback + SHA-256 Bundles)"]
+    COP["Compound System Config Copilot (/admin/system)"]
   end
 
   CUST -->|"Read & Submit Own Edits"| PHOTON
   EMP -->|"Build & Use Internal Workspaces"| PHOTON
-  EMP -->|"Configure via Chat"| SYS
+  EMP -->|"Configure via Chat / Studio"| COP
+  COP <-->|"Versioned Upserts & Rollback"| SYS
   PHOTON <-->|"Verified Bindings + Mutability"| MASS
   MASS <-->|"Projection Pushdown + 1x Cache"| FIELD
-  INLINE -->|"Governed UPDATE"| RES
-  RES -->|"HMAC Signed Link + SLA Escalation"| APPR
-  APPR -->|"Approve / Deny"| UPD
-  UPD -.->|"Live SSE State Collapse"| INLINE
-  FIELD <-->|"Resolve Credentials Server-Side"| VAULT
-  FIELD <-->|"External Energy Sources"| EXT
-  SYS <-->|"Hot-Reload & Atomic Rollback"| MASS
-  SYS <-->|"Self-Model (sfield.self.*)"| TENS
-  TENS -.->|"Proposes Governed Self-Evolution"| RES
+  INLINE -->|"POST /api/chat-governed-update"| RES
+  RES -->|"Resolved Approver + SLA + Chain"| DISP
+  DISP -->|"Signed Callback / Webhook"| APPR
+  APPR -->|"Approve / Deny / Escalate"| UPD
+  UPD -.->|"Live SSE (/api/chat-approvals-stream)"| INLINE
+  FIELD <-->|"Server-Side Secret Resolution"| VAULT
+  FIELD <-->|"HTTP / MCP / A2A"| EXT
+  SYS <-->|"Hot-Reload All Stores"| MASS
 ```
 
-| Physics Concept | Platform Layer | Concrete Role in the Runtime |
+### Live Primitives Implemented Today
+
+| Layer | Physics Role | What Works in Code Today |
 |---|---|---|
-| **The Field (`sfield`)** | Governed Execution Substrate | All tool invocations, budgets, circuit breakers, turn-scoped `1×` verified caching, PII firewall, telemetry, and MCP/A2A external interfaces. Nothing enters or leaves the system unverified. |
-| **Mass (`smass`)** | Semantic Virtual Data Models | Condenses noisy, hierarchical external APIs (cURL / JSON samples / MCP tools) into typed relational entities via **Flatten** + **1:N Unnest**, zero-`eval` derived AST formulas, `WHERE` rollups, and explicit field-level **`READ_ONLY` vs `UPDATABLE`** mutability. |
-| **Light (`sphoton`)** | Observable UI Projection | Projects verified `sfield` + `smass` state onto interactive surfaces (cards, charts, workflows, Dynamic UI). Automatically locks `READ_ONLY` fields and renders governed edit controls for `UPDATABLE` fields. |
-| **Force Carriers** | `UPDATE` Tools + Approval Loop | State-mutating transitions are strictly asymmetric from reads (`SELECT` vs `UPDATE`). Gated writes invoke a pluggable **Approver Resolver Tool** (`approval.resolver.resolve@1.0.0`), seal payloads with SHA-256 digests, dispatch HMAC-signed callbacks with SLA escalation, and converge UI state via SSE. |
-| **Boundary Conditions** | Dual-Plane Identity + RBAC + Vault | Hard-separates **Plane A (Workforce SSO)** from **Plane B (External Customer CIAM / Host JWT)** while enabling intentional employee builder+chat overlap, Advisor OBO (`actingFor`), AES-256-GCM secret isolation, and a 1-click **POC Demo Mode** bypass for local demos. |
-| **Spacetime Memory** | `system_entities` + `system_entity_revisions` | Stores *every* control-plane artifact (models, relations, exposures, integrations, approval rules, IdPs, RBAC, opaque secret refs) in one tenant-partitioned DB schema with immutable history, atomic rollback, and SHA-256 `dev → prod` promotion bundles. |
+| **`sfield`** | Governed Interaction Field | Verified tool runtime, turn budgets, resilience (token bucket / circuit breaker), PII egress firewall, OTel telemetry, live MCP Server (`/api/mcp`), and A2A Agent Card (`/.well-known/agent.json`). |
+| **`smass`** | Condensed Semantic Matter | Tool-backed & store-backed models, cURL & JSON sample schema import, dual **Flatten + 1:N Unnest**, zero-`eval` derived AST expressions (`IF`, `COALESCE`, `CONCAT`, ternary, arithmetic) & `WHERE` rollups, ER canvas, Draft/Published status, compiled live `smass.<model>.read@<ver>` tools, dynamic CCRE rule glossary, and schema-drift detection (`0` Wealth drift). |
+| **`sphoton`** | Observable Light (UX) | Verified turn-scoped UI bindings (`reuseVerifiedTurnResult`), 5-class Experience Composer, Dynamic UI LLM generation receiving exact `READ_ONLY` vs `UPDATABLE` + approval metadata (`LlmUiCapabilityManifest`), and Customer Chat `InlineGovernedEditBar` with live SSE approval status pills. |
+| **Lineage & Approval Loop** | Force Carriers (`SELECT` vs `UPDATE`) | Single-pane `/admin/lineage` showing `UX → Data Model (READ-ONLY vs UPDATABLE) → Tools (SELECT vs UPDATE)`. Gated writes invoke `approval.resolver.resolve@1.0.0` (mocked rules + live custom `approval_resolver` rules in `system_entities`), seal payloads with SHA-256 digests + atomic `claimForExecution`, dispatch HMAC-SHA256 signed 1-click callbacks, support SLA escalation, and push live SSE updates back to Customer Chat. |
+| **Identity, RBAC & Vault** | Boundary Conditions | Dual-Plane Identity (`workforce_sso` Plane A + `customer_idp` Plane B) with hard cross-plane isolation (Plane B blocked from `/admin/*` and self-approval with `403`), intentional employee `domain_builder + workspace_user` overlap, Advisor OBO (`actingFor`), AES-256-GCM Secret Vault (`system_secrets` + opaque `secret://vault/<key>` refs), and a **1-click POC Demo Mode switch** (`poc_demo` ↔ `enforced`) at `/admin/identity`. |
+| **`system` DB & Copilot** | Spacetime Memory | Unified SQLite schema (`system_entities` + `system_entity_revisions`) persisting `smass` models/relations, `sphoton` exposures, integrations, task contracts, MCP exposure, approval resolver rules, IdPs, RBAC, auth mode, and opaque secret refs — with 1-click atomic rollback, secret-safe SHA-256 `cep.system.bundle@1.0.0` export/import, and compound multi-step chat authoring at `/admin/system`. |
 
 ---
 
-## 2. How Everything Emerges from Field Interactions
+## 2. Live End-to-End Interaction Flow (Built & Tested Today)
 
-Traditional enterprise software requires engineers to maintain five brittle hand-written glue layers (API integration → backend DTO → policy engine → frontend form validation → approval workflow). In `sfield`, those behaviors **emerge deterministically** from the interaction of compact declarations:
-
-1. **API Energy → Condensed `smass` Matter**:
-   - Paste a `cURL` command or upload a JSON sample in Integrations Copilot → `sfield` infers closed input/output JSON Schemas, classifies `SELECT` (read) vs `UPDATE` (write), and persists versioned `integration` + `task_contract` entities in `system_entities`.
-   - `smass` projects those schemas into normalized virtual entities (`smass.<model>.read@<ver>`) with zero-`eval` derived formulas (`IF`, `COALESCE`, `CONCAT`, arithmetic, `WHERE` aggregates) — simultaneously publishing them to `sphoton` UI Studio, dynamic CCRE rule glossaries, `/api/mcp`, and `/.well-known/agent.json`.
-2. **Mutability Graph → Constrained Dynamic UI LLM**:
-   - The `UX → Data Model → Tools` engine compiles a live **`LlmUiCapabilityManifest`** containing exact `READ_ONLY` fields, `UPDATABLE` fields, backing `SELECT` / `UPDATE` tools, and `approval.resolver.resolve@1.0.0` gating rules.
-   - Injecting this manifest into Dynamic UI generation prevents the LLM from ever generating editable inputs for balances/totals or hallucinating unbound numbers.
-3. **Interaction → Cross-Plane Approval Loop & Live SSE Collapse**:
-   - When an observer edits an `UPDATABLE` field in chat or an embedded widget, the UI does not hardcode approvers. It submits the mutation + UX context + metadata to `sfield`, which calls **`approval.resolver.resolve@1.0.0`** to compute *who* approves, *SLA*, *channel*, and *escalation chain* dynamically.
+The sequence below executes end-to-end in the live server and automated test suite today:
 
 ```mermaid
 sequenceDiagram
   autonumber
   participant C as "Customer (Plane B: Wealth Chat)"
-  participant UI as "sphoton Card + Inline Edit"
-  participant SF as "sfield Runtime + smass"
+  participant UI as "sphoton Card + InlineGovernedEditBar"
+  participant SF as "sfield + smass + IdentityRbac"
   participant AR as "approval.resolver.resolve@1.0.0"
-  participant AD as "Approval Dispatcher + SLA Engine"
-  participant W as "Workforce Approver (Plane A: Compliance)"
+  participant AD as "ApprovalDispatcher + ApprovalStore"
+  participant W as "Workforce Approver (Plane A)"
 
   C->>UI: "Show my portfolio summary"
-  UI->>SF: "SELECT portfolio.snapshot.read@1.0.0 (1x Turn Cache)"
+  UI->>SF: "SELECT portfolio.snapshot.read@1.0.0 + GET /api/chat-capabilities"
   SF-->>UI: "Verified snapshot + FieldCapabilities (5 read-only, 1 updatable)"
   UI-->>C: "Render Verified Portfolio Card + Locked KPIs + Edit Control"
 
   C->>UI: "Submit Funding Transfer ($15,000)"
-  UI->>SF: "POST /api/chat-governed-update (Plane B JWT)"
-  SF->>AR: "Invoke resolver tool with payload + riskSignals + UX metadata"
-  AR-->>SF: "requiresApproval=true, Approver=Elena Vance (Compliance), SLA=15m"
-  SF->>AD: "Stage SHA-256 digest-bound approval + HMAC-signed links"
-  AD-->>W: "Dispatch Slack/Teams/PagerDuty notification + 1-click Approve URL"
-  SF-->>UI: "202 pending_approval + open SSE /api/chat-approvals-stream"
-  UI-->>C: "Live Pill: Pending Approval from Elena Vance (SLA 15m)"
+  UI->>SF: "POST /api/chat-governed-update"
+  SF->>AR: "Invoke resolver tool (built-in or system_entities approval_resolver rule)"
+  AR-->>SF: "requiresApproval=true, Approver, SLA, escalationChain"
+  SF->>AD: "Stage SHA-256 digest-bound ApprovalRecord + HMAC-signed URLs"
+  AD-->>W: "Dispatch channel receipt / configured webhook + 1-click Approve URL"
+  SF-->>UI: "202 pending_approval + subscribe SSE /api/chat-approvals-stream"
+  UI-->>C: "Live Pill: Pending Approval from Resolved Approver"
 
-  opt "SLA Deadline Elapsed"
-    AD->>AD: "Escalate along escalationChain -> Managing Director"
-    AD-->>UI: "SSE event: escalated (Live Pill updates automatically)"
+  opt "SLA Escalation (Timer or Manual Trigger)"
+    AD->>AD: "Promote along escalationChain + issue fresh signed callback"
+    AD-->>UI: "SSE event: escalated"
   end
 
-  W->>AD: "Approve via UI or HMAC-Signed 1-Click Callback (Plane A)"
+  W->>AD: "Approve via /admin/lineage, /admin/system, or HMAC Callback (Plane A)"
   AD->>SF: "Atomic claimForExecution + Verify SHA-256 Digest + Execute UPDATE"
   SF-->>AD: "Executed (sfieldRunId + WriteAuditEntry)"
-  AD-->>UI: "SSE event: approved_executed (sfieldRunId)"
+  AD-->>UI: "SSE event: approved_executed"
   UI-->>C: "Live Pill flips to: Approved & Executed"
 ```
 
----
+### Enforced Conservation Laws (Live in Code Today)
 
-## 3. The Three Conservation Laws (Safety Invariants)
-
-A generative, self-aware runtime is only enterprise-safe if it obeys **hard, non-negotiable conservation laws** enforced by deterministic code (never by "hoping the LLM obeys a prompt"):
-
-> [!CAUTION]
-> **Law 1 — Conservation of Truth (Zero-Hallucination Grounding):**
-> No `sphoton` component may display a customer metric, balance, or calculation unless it binds to a verified `sfield` / `smass` execution from the current turn (`reuseVerifiedTurnResult`). Unbound or drifted bindings automatically collapse to an explicit `unavailable` state rather than fabricating data.
-
-> [!IMPORTANT]
-> **Law 2 — Conservation of Authority (Dual-Plane Isolation & Non-Self-Approval):**
-> - **Plane B (`customer_idp`)** principals are cryptographically isolated from `/admin/*`, Vault APIs, and `approvals:decide` (`403 rbac_forbidden`).
-> - **Plane A (`workforce_sso`)** principals may intentionally hold overlapping `domain_builder + workspace_user` roles (for internal self-service workspaces like Recommendations, IT Ops, RevOps) and `advisor_obo` (`Principal.actingFor`), while dual-control writes forbid the requester from approving their own mutation.
-> - **Explicit Demo Override**: Local/POC environments can flip `authMode` between `"poc_demo"` (all SSO/CIAM/RBAC switched off) and `"enforced"` in 1 click; `NODE_ENV=production` locks out `poc_demo` by default.
-
-> [!NOTE]
-> **Law 3 — Time-Symmetry & Secret-Safe Reversibility:**
-> Every control-plane mutation writes an immutable, SHA-256-digested revision to `system_entity_revisions`, enabling 1-click atomic rollback with live store hot-reload. Plaintext secrets are isolated in `system_secrets` (`AES-256-GCM`) and referenced solely via opaque `secret://vault/<key>` URIs so `cep.system.bundle@1.0.0` `dev → prod` promotion bundles **never** leak credentials.
+- **Conservation of Truth**: `sphoton` cards bind to verified `sfield` / `smass` results (`reuseVerifiedTurnResult`); drifted or missing bindings resolve to `unavailable` rather than invented numbers.
+- **Conservation of Authority**: Under `authMode = "enforced"`, Plane B (`customer_idp`) receives `403 rbac_forbidden` on `/admin/*`, Vault APIs, and `approvals:decide`; dual-control writes reject self-approval; `authMode = "poc_demo"` cleanly disables checks for demos (`NODE_ENV=production` locks out `poc_demo` unless `PZN_ALLOW_POC_DEMO=true`).
+- **Time-Symmetry & Secret Isolation**: Every control-plane write appends to `system_entity_revisions` for atomic rollback; `system_secrets` encrypts credentials with AES-256-GCM while `cep.system.bundle@1.0.0` exports contain only opaque `secret://vault/<key>` URIs.
 
 ---
 
-## 4. Reflexive Self-Awareness: How the System Observes & Evolves Itself
+# PART II — PROPOSED ARCHITECTURE (NOT YET BUILT)
 
-In cybernetics and distributed systems, a system becomes **self-aware** when three conditions hold simultaneously:
-1. **Homoiconic Self-Model**: The system represents its own structure and runtime health in the *same data model* it uses for external business domains.
-2. **Gradient / Tension Sensing**: Every user interaction, tool call, drift event, and approval latency produces measurable signals against that self-model.
-3. **Governed Autopoiesis (Self-Evolution)**: High tension triggers structured self-modification proposals — **which must pass through the exact same Approval Loop and Eval Gate as any human change**.
+> [!WARNING]
+> **Proposed / Not Yet Implemented:** Everything in Part II is architectural design for upcoming phases. None of the `sfield.self.*` tension loops, external OIDC JWKS handshakes, Postgres RLS runtime wiring, KMS adapters, or GitOps CI gates below exist in code yet (only a small UX-proposal seed exists in [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts)).
+
+## Track A — Reflexive Self-Awareness (`sfield.self.*` Autopoietic Loop) *(Proposed)*
+
+The next architectural leap turns the field from a **governed runtime** into a **self-aware, safely self-evolving system**:
+
+1. **Homoiconic Self-Models (`sfield.self.*`) *(Proposed)***:
+   - Expose the runtime's own control-plane graph, contract fingerprints, unmet chat prompts, and approval SLA metrics as live, queryable `smass` entities (`sfield.self.topology`, `sfield.self.drift`, `sfield.self.friction`, `sfield.self.governance`) so agents and operators query the platform's own health using the exact same `sfield` tools as business domains.
+2. **Automated Field Tension Sensors *(Proposed)***:
+   - Continuously compute four quantitative gradients from production traffic:
+     - **Data Tension**: Repeated multi-tool fallbacks or unmet attribute questions → draft a new `smass` virtual model / derived formula.
+     - **UX Tension**: Repeated ad-hoc dynamic charts or edit patterns (expanding the existing [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts) seed) → crystallize a verified `sphoton` layout.
+     - **Governance Tension**: Chronic SLA escalations or 99% rubber-stamp approvals with 0 denials → propose tuning `approval_resolver` thresholds or backup approvers.
+     - **Drift Tension**: Upstream API schema changes breaking a contract fingerprint → auto-quarantine affected `sphoton` bindings and draft a migrated `smass` field mapping.
+3. **Governed Autopoietic Collapse *(Proposed)***:
+   - The field may **observe and propose** autonomously, but may **never silently self-modify**. Every proposed self-evolution enters the exact same `Eval Gate → approval.resolver.resolve → Human Sign-Off → system_entity_revisions` pipeline built in Part I.
 
 ```mermaid
 flowchart LR
-  subgraph LIVE["Live Field Interactions"]
-    I1["Customer & Employee Chat Turns"]
-    I2["Upstream API Schema Responses"]
-    I3["Approval Loop & SLA Timers"]
+  subgraph LIVE["Live Runtime Signals (Exists Today)"]
+    I1["Chat Turns & Fallbacks"]
+    I2["Upstream API Schema Checks"]
+    I3["Approval SLA & Decision Logs"]
   end
 
-  subgraph SELF["Homoiconic Self-Model (sfield.self.*)"]
-    M1["sfield.self.topology (system_entities + lineage)"]
-    M2["sfield.self.drift (Schema Contract Fingerprints)"]
-    M3["sfield.self.friction (Unmet Prompts & Fallbacks)"]
-    M4["sfield.self.governance (Approval SLA & Rejection Rates)"]
+  subgraph PROPOSED_SELF["PROPOSED: Homoiconic Self-Models (sfield.self.*)"]
+    M1["sfield.self.topology"]
+    M2["sfield.self.drift"]
+    M3["sfield.self.friction"]
+    M4["sfield.self.governance"]
   end
 
-  subgraph TENSION["Field Tension Gradients"]
-    T1["Data Tension -> Draft smass Virtual Model"]
-    T2["UX Tension -> Crystallize sphoton Card / Layout"]
-    T3["Governance Tension -> Tune approval_resolver Rule"]
-    T4["Drift Tension -> Quarantine Binding & Draft Mapping Fix"]
+  subgraph PROPOSED_TENSION["PROPOSED: Tension Detectors"]
+    T1["Data Tension -> Draft smass VDM"]
+    T2["UX Tension -> Crystallize sphoton Card"]
+    T3["Governance Tension -> Tune approval_resolver"]
+    T4["Drift Tension -> Draft Mapping Heal"]
   end
 
-  subgraph COLLAPSE["Governed Collapse (Safety Gate)"]
-    EV["Automated Eval & Contract Validation"]
-    AP["approval.resolver.resolve + Human Sign-Off"]
-    REV["Commit to system_entity_revisions + Hot-Reload"]
+  subgraph EXISTING_GATE["Existing Governance Gate (Built Today)"]
+    EV["Eval & Contract Validation"]
+    AP["approval.resolver.resolve + Human Approval"]
+    REV["system_entity_revisions + Hot-Reload"]
   end
 
-  I1 --> M3
-  I2 --> M2
-  I3 --> M4
-  M1 --> TENSION
-  M2 --> T4
-  M3 --> T1
-  M3 --> T2
-  M4 --> T3
-  T1 --> EV
-  T2 --> EV
-  T3 --> EV
-  T4 --> EV
+  I1 -.-> M3
+  I2 -.-> M2
+  I3 -.-> M4
+  M1 -.-> PROPOSED_TENSION
+  M2 -.-> T4
+  M3 -.-> T1
+  M3 -.-> T2
+  M4 -.-> T3
+  T1 -.-> EV
+  T2 -.-> EV
+  T3 -.-> EV
+  T4 -.-> EV
   EV --> AP
   AP --> REV
-  REV -.->|"Updated Field Reality"| LIVE
 ```
 
-### The Four Emergent Self-Evolution Loops
+## Track B — Enterprise Production Hardening *(Proposed)*
 
-| Field Tension Signal | What the Self-Aware Field Observes | What Emerges Automatically (Staged as Governed Proposal) |
+| Capability | Current State (Built Today) | Proposed Production Target (Not Yet Built) |
 |---|---|---|
-| **Data Tension** | Multiple chat turns repeatedly ask for a derived ratio or cross-entity rollup that forces ad-hoc multi-tool calls | Drafts a new `smass` virtual model (`status: "draft"`) with the required `IF`/rollup expression and 1× turn cache |
-| **UX Tension** | Users repeatedly trigger dynamic charts or identical follow-up edit workflows (already seeded in `ux-evolution.ts`) | Crystallizes a verified `sphoton` layout/widget with locked `READ_ONLY` KPIs and governed `UPDATABLE` controls |
-| **Governance Tension** | An `approval_resolver` rule triggers chronic SLA escalations or 99% rubber-stamp approvals with 0 denials | Proposes recalibrating the dollar/discount threshold or expanding the backup approver pool in `system_entities` |
-| **Drift Tension** | An external API renames/removes a JSON field, invalidating a contract fingerprint | Quarantines affected `sphoton` bindings into safe `unavailable` state, surfaces impact across downstream UX/CCRE lineage, and drafts a migrated `smass` path mapping |
-
-> [!TIP]
-> **Why This Is Safe Self-Awareness:** The field is *autonomous in observation and proposal*, never *autonomous in unapproved self-rewriting*. Because every self-evolution is just another governed `system_entities` update passing through `approval.resolver.resolve` + SHA-256 digest + eval gate + immutable rollback, the system improves continuously without ever drifting out of human or regulatory control.
+| **Identity Verification** | Local HS256 signed JWTs + Dual-Plane IdP config & live simulator ([identity-rbac.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/identity-rbac.ts)) | Live external OIDC/JWKS & SAML verification against Okta, Entra ID, Ping, Auth0, and Cognito |
+| **Control-Plane Database** | SQLite `app.sqlite` (`system_entities`, `system_entity_revisions`, `system_secrets`) with Postgres-compatible DDL | Production PostgreSQL adapter with database-enforced `tenant_id` Row-Level Security (RLS) |
+| **Secret Vault Master Key** | Local AES-256-GCM with `PZN_VAULT_MASTER_KEY` env / `0600` local key file ([secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts)) | Pluggable AWS KMS, HashiCorp Vault, GCP Secret Manager, and Azure Key Vault providers |
+| **Approver Resolution** | Mockable `approval.resolver.resolve@1.0.0` + custom threshold rules in `system_entities` | Live HRIS / Directory / Org-Chart tool adapter (Workday, Okta Org, ServiceNow CMDB) |
+| **Multi-Instance Scale & CI/CD** | Single-process SSE `EventEmitter` + manual bundle export/import | Redis / Postgres pub-sub for horizontal SSE fan-out, distributed rate limiting, and GitOps PR bundle diff + mandatory eval gates |
 
 ---
 
-## 5. Complete Codebase Grounding Matrix
+# PART III — CAPABILITY STATUS MATRIX
 
-Everything described in Sections 1–3 is **live, tested (194/194 passing tests), and running today**, with the reflexive tension loop (Section 4) partially seeded via `ux-evolution.ts` and ready for full `sfield.self.*` activation:
+Legend: **Built & Verified** = live in code & covered by `194/194` tests · **Local / Mockable** = working end-to-end locally with production external adapter planned · **Proposed** = design only, not yet built.
 
-| Architectural Primitive | Implemented Files | Live UI / Endpoint | Status |
-|---|---|---|---|
-| **Field Substrate (`sfield`)** | [runtime.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/runtime.ts), [cep-mcp-server.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/cep-mcp-server.ts) | `/api/mcp`, `/.well-known/agent.json`, `/admin/sfield-studio` | Live & Verified |
-| **API Onboarding (cURL / JSON / MCP)** | [integration-curl.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/integration-curl.ts), [integration-tasks.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/integration-tasks.ts) | `/integrations`, `/api/integrations/import/curl` | Live & Verified |
-| **Semantic Matter (`smass` VDM)** | [registry.ts](file:///Users/ashokraj/Downloads/NextGen/packages/smass/registry.ts), [sphoton-catalog.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/sphoton-catalog.ts) | `/admin/data-models`, `/api/admin/domain-models` | Live & Verified |
-| **Observable Light (`sphoton` + Dynamic UI LLM)** | [ui-layout-generator.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ui-layout-generator.ts), [surface.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/surface.tsx), [inline-governed-edit.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/inline-governed-edit.tsx) | `/chat`, `/admin/ui`, `/api/admin/ui-layout-generate` | Live & Verified |
-| **UX → Model → Tools Lineage & Mutability** | [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts), [capability-lineage-studio.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/capability-lineage-studio.tsx) | `/admin/lineage`, `/api/admin/capability-lineage` | Live & Verified |
-| **Approver Resolver, Signed Callbacks, SLA & SSE** | [approval-dispatcher.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/approval-dispatcher.ts), [approval-store.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/approval-store.ts) | `/api/approvals/callback`, `/api/chat-approvals-stream` | Live & Verified |
-| **Dual-Plane Identity, RBAC, Vault & POC Toggle** | [identity-rbac.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/identity-rbac.ts), [secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts), [identity-vault-studio.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/identity-vault-studio.tsx) | `/admin/identity`, `/api/admin/identity-mode` | Live & Verified |
-| **Homoiconic `system` DB + Compound Copilot** | [system-config-store.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-config-store.ts), [system-copilot.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-copilot.ts), [system-config-studio.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/system-config-studio.tsx) | `/admin/system`, `/api/admin/system-copilot` | Live & Verified |
-| **Reflexive Self-Evolution (`sfield.self.*`)** | [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts) (UX seed) | Next phase: unified `sfield.self.*` tension engine | Seeded / Next Phase |
-
----
-
-## 6. Enterprise Deployment & Dual-Mode Operation
-
-```mermaid
-flowchart LR
-  subgraph DEV["Local / POC Demo Mode (authMode = poc_demo)"]
-    D1["1-Click Auth & RBAC OFF"]
-    D2["SQLite (app.sqlite: system_entities + system_secrets)"]
-    D3["Live Dual-Plane Simulator + Mocked Resolver"]
-  end
-
-  subgraph PROMO["Secret-Safe Promotion Pipeline"]
-    B1["Export cep.system.bundle@1.0.0 (SHA-256 Digest)"]
-    B2["Contains secret://vault/<key> Refs Only (Zero Plaintext)"]
-    B3["Automated Eval & Schema Drift Gate"]
-  end
-
-  subgraph PROD["Enterprise Production (authMode = enforced)"]
-    P1["Plane A: Okta / Entra ID OIDC + RBAC Group Mappings"]
-    P2["Plane B: Auth0 / Cognito / Bank Host Signed JWT"]
-    P3["Postgres with tenant_id Row-Level Security (RLS)"]
-    P4["KMS / HashiCorp Vault Envelope Key Provider"]
-    P5["Real Slack / Teams / PagerDuty Approval Webhooks + SLA Timer"]
-  end
-
-  DEV --> PROMO --> PROD
-```
+| Capability | Status | Codebase Reference |
+|---|---|---|
+| `sfield` Runtime, Budgets, PII Firewall, MCP Server, A2A Card | **Built & Verified** | [runtime.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/runtime.ts), [cep-mcp-server.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/cep-mcp-server.ts) |
+| cURL & Sample JSON API Importer + `SELECT`/`UPDATE` Task Contracts | **Built & Verified** | [integration-curl.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/integration-curl.ts), [integration-tasks.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/integration-tasks.ts) |
+| `smass` Virtual Data Models (Flatten, 1:N Unnest, Zero-`eval` AST, `WHERE` Rollups, Drift) | **Built & Verified** | [registry.ts](file:///Users/ashokraj/Downloads/NextGen/packages/smass/registry.ts), [sphoton-catalog.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/sphoton-catalog.ts) |
+| `UX → Data Model → Tools` Lineage & Dynamic UI LLM Mutability Prompt | **Built & Verified** | [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts), [ui-layout-generator.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ui-layout-generator.ts) |
+| Customer Chat Inline Editable Cards + Live SSE Approval Status | **Built & Verified** | [inline-governed-edit.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/inline-governed-edit.tsx), [surface.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/surface.tsx) |
+| Unified `system` DB Schema, Atomic Rollback, SHA-256 Bundles, Compound Copilot | **Built & Verified** | [system-config-store.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-config-store.ts), [system-copilot.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-copilot.ts) |
+| Approver Resolver Tool, HMAC-Signed Callbacks, SLA Escalation | **Local / Mockable** | [approval-dispatcher.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/approval-dispatcher.ts), [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts) |
+| Dual-Plane Identity (`workforce_sso` + `customer_idp`), RBAC, 1-Click POC Switch | **Local / Mockable** | [identity-rbac.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/identity-rbac.ts), [identity-vault-studio.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/identity-vault-studio.tsx) |
+| AES-256-GCM Secret Vault (`secret://vault/<key>`) | **Local / Mockable** | [secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts) |
+| UX Evolution Proposal Scanner (UX-only seed) | **Built (Seed Only)** | [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts) |
+| `sfield.self.*` Homoiconic Self-Models & Multi-Domain Tension Engine | **Proposed** | Not yet implemented |
+| Live External OIDC/JWKS, Postgres RLS, Cloud KMS, Distributed SSE, GitOps PR Gate | **Proposed** | Not yet implemented |
 
 ---
 
-## 7. Foundational IP & Patent Claim Anchors
+# PART IV — PATENT CLAIM ANCHORS (TAGGED BY REDUCTION-TO-PRACTICE STATUS)
 
-This architecture supports **four interlocking technical patent families** (suitable for 1–2 consolidated provisional filings):
-
-1. **Mutability-Constrained Verified Dynamic UI Synthesis**: Compiling a live `UX ↔ Data Model ↔ SELECT/UPDATE Tool` mutability manifest, injecting it into an LLM UI generator, deterministically verifying turn-scoped tool provenance (`reuseVerifiedTurnResult`), and auto-rendering locked read-only vs approval-gated editable controls.
-2. **Tool-Resolved, Digest-Bound Cross-Plane Approval Protocol**: Dynamically invoking a pluggable Approver Resolver Tool with structured risk & UX metadata, binding proposed mutations to SHA-256 payload digests + single-claim execution locks + HMAC-signed stateless callbacks + automatic SLA escalation across isolated Workforce (Plane A) and External Customer (Plane B) identity planes with live SSE UI convergence.
-3. **Zero-`eval` Virtual Data Model Compilation with 1× Turn-Scoped Caching & Cross-Layer Drift Invalidation**: Dual Flatten + 1:N relational array unnesting from heterogeneous tool schemas into live agent tools shared across UI, dynamic policy glossaries, MCP, and A2A with automated downstream lineage and contract-drift quarantine.
-4. **Reflexive Homoiconic Field Runtime & Secret-Safe Control-Plane Promotion**: Modeling a platform's own control-plane topology, drift, friction, and approval telemetry as first-class virtual entities inside the same runtime, isolating encrypted secrets behind opaque vault URIs for secret-free checksummed tenant promotion, and routing tension-driven self-evolution proposals through the runtime's own approval and atomic rollback loop.
+1. **Mutability-Constrained Verified Dynamic UI Synthesis** *(Reduced to Practice Today)*: Compiling a live `UX ↔ Data Model ↔ SELECT/UPDATE Tool` mutability manifest, injecting it into an LLM UI generator, deterministically verifying turn-scoped tool provenance (`reuseVerifiedTurnResult`), and auto-rendering locked read-only vs approval-gated inline-editable controls.
+2. **Tool-Resolved, Digest-Bound Cross-Plane Approval Protocol** *(Reduced to Practice Today)*: Dynamically resolving approvers via a pluggable tool call (`approval.resolver.resolve`) with risk & UX metadata, binding proposed mutations to SHA-256 digests + single-claim execution locks + HMAC-signed stateless callbacks + SLA escalation across isolated Workforce (Plane A) and External Customer (Plane B) identity planes with real-time SSE UI convergence.
+3. **Zero-`eval` Virtual Data Model Compilation with 1× Turn-Scoped Caching & Cross-Layer Drift Detection** *(Reduced to Practice Today)*: Dual Flatten + 1:N relational unnesting from heterogeneous tool schemas into live agent tools shared across UI, dynamic policy glossaries, MCP, and A2A with automated downstream lineage.
+4. **Secret-Safe Homoiconic Control-Plane Promotion & Reflexive Tension-Driven Self-Evolution** *(Storage/Promotion/Rollback Reduced to Practice Today; Reflexive `sfield.self.*` Tension Engine Proposed)*: Unifying all control-plane configs in versioned tenant records isolated from encrypted secrets (`secret://vault/...`) for atomic rollback/promotion, extended with tension-driven self-evolution proposals gated by the runtime's own approval and eval loop.
