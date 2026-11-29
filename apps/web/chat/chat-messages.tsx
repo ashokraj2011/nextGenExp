@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import {
   ArrowUpRight, BookOpenText, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, Lock, MapPin,
-  PanelRightOpen, Pin, RotateCcw, Sparkles, ThumbsDown, ThumbsUp, X, XCircle,
+  PanelRightOpen, Pin, RotateCcw, ThumbsDown, ThumbsUp, X, XCircle,
 } from "lucide-react";
 import {
   progressLabels,
@@ -264,7 +264,7 @@ export function NbaCompanionCard({ nba, personaId, disabled, arbitratedBySphoton
   return (
     <section className={"content-card nba-companion-card" + motionClass} aria-label="Next best action">
       <div className="nba-companion-top">
-        <span className="nba-companion-kicker"><Sparkles size={13} aria-hidden="true" />{nba.kicker}</span>
+        <span className="nba-companion-kicker">{nba.kicker}</span>
         {arbitratedBySphoton && (
           <span className="nba-sphoton-tag" title="Placed by sphoton 5-class chat_turn surface budget">
             <Layers size={11} aria-hidden="true" /> sphoton · NBA
