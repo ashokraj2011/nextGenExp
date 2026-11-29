@@ -215,7 +215,7 @@ export function SketchToUiModal({
               <PenTool size={17} aria-hidden="true" />
               Picture or Drawing → Live Dashboard
             </h2>
-            <p>Sketch a wireframe or upload a photo/screenshot. Vision builds the layout and binds live <code>sfield</code> data for <strong>{domainPack.label}</strong>.</p>
+            <p>Sketch a wireframe or upload a photo/screenshot. Vision interprets your layout and binds live verified data for <strong>{domainPack.label}</strong>.</p>
           </div>
           <button type="button" className="icon-button" aria-label="Close sketch studio" onClick={onClose}>
             <X size={18} aria-hidden="true" />
@@ -346,12 +346,12 @@ export function SketchToUiModal({
         {error && <p className="admin-error" role="alert" style={{ margin: 0 }}>{error}</p>}
 
         <footer className="sketch-modal-foot">
-          <button type="button" className="secondary-button" disabled={generating} onClick={onClose}>
+          <button type="button" className="secondary-button sketch-cancel-btn" disabled={generating} onClick={onClose}>
             Cancel
           </button>
-          <button type="button" className="send-button" disabled={!canGenerate} onClick={() => void submit()}>
+          <button type="button" className="sketch-generate-btn" disabled={!canGenerate} onClick={() => void submit()}>
             <Sparkles size={14} aria-hidden="true" />
-            {generating ? "Generating live dashboard…" : "Generate Live Dashboard"}
+            <span>{generating ? "Generating live dashboard…" : "Generate Live Dashboard"}</span>
           </button>
         </footer>
       </div>

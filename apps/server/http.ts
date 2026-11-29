@@ -1479,6 +1479,7 @@ export async function startApp(options: Options) {
           dataDir: options.dataDir,
           portfolioSnapshots,
           goalProgressProvider,
+          tradeStore,
           opsStore,
           salesStore,
           now,

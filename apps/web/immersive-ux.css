@@ -1055,8 +1055,54 @@
 
 .sketch-modal-foot {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--line, #e6e4e1);
+}
+
+.sketch-cancel-btn {
+  padding: 9px 16px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.sketch-generate-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 9px 18px;
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--teal, #368727);
+  color: #ffffff;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1)),
+    transform 120ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1)),
+    box-shadow 150ms var(--motion-ease-hover, cubic-bezier(0.2, 0, 0, 1));
+}
+
+.sketch-generate-btn:hover:not(:disabled) {
+  background: var(--teal-dark, #1e6f1d);
+  box-shadow: var(--card-shadow-rest, 0 4px 16px -4px rgba(15, 23, 42, 0.12));
+  transform: translateY(-1px);
+}
+
+.sketch-generate-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.sketch-generate-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }

@@ -1511,6 +1511,34 @@ test("chat-driven governed edits execute updatable fields via approval engine an
   assert.equal(updated.turn.governedEdit.requestedValueLabel, "$1,200/mo");
 });
 
+test("sketch-to-ui converts a hand-drawn wireframe + industry holdings note into a valid live dashboard", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { client } = f;
+
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+  const res = await client.request<{
+    conversation: ConversationView;
+    experience: { blocks: Array<{ component: string; props: { nodes?: Array<{ type: string; items?: unknown[]; slices?: unknown[] }> } }> };
+  }>("/api/sketch-to-ui", {
+    domainId: "wealth",
+    personaId: "demo-learner",
+    imageDataUrl: png,
+    imageName: "hand-drawn-ui.png",
+    prompt: "give industry wise holdings",
+  }, 201);
+
+  const canvasBlock = res.experience.blocks.find((b) => b.component === "PznDynamicCanvas");
+  assert.ok(canvasBlock, "expected PznDynamicCanvas block");
+  const nodes = canvasBlock.props.nodes ?? [];
+  assert.ok(nodes.length >= 1 && nodes.length <= 6, `expected 1..6 nodes, got ${nodes.length}`);
+  const metricsNode = nodes.find((n) => n.type === "metrics");
+  assert.ok(metricsNode && (metricsNode.items?.length ?? 0) <= 4, "metrics must stay within schema cap of 4");
+  const pieNode = nodes.find((n) => n.type === "piechart");
+  assert.ok(pieNode && (pieNode.slices?.length ?? 0) >= 2, "expected verified industry/sector piechart");
+  assert.ok(nodes.some((n) => n.type === "table"), "expected verified industry breakdown table");
+});
+
 test("retirement is inferred for age and job-transition follow-ups to an established retirement goal", async (t) => {
   const f = await fixture();
   t.after(() => f.close());

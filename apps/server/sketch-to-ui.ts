@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { domainPackIds, type DomainPackId } from "../../packages/contracts/domain-packs";
-import type { DynamicCanvasNode, DynamicCanvasProps } from "../../packages/contracts/dynamic-canvas";
+import { domainPackIds } from "../../packages/contracts/domain-packs";
+import { dynamicCanvasSchema, type DynamicCanvasNode, type DynamicCanvasProps } from "../../packages/contracts/dynamic-canvas";
 import { formatPortfolioAmount } from "../../packages/contracts/portfolio";
 import type { WidgetDraft } from "../../packages/contracts/widget";
 import { findProfileById } from "../../packages/customer-profiles";
@@ -11,8 +11,15 @@ import { generateWidgetFromMultimodal } from "./dynamic-ui-generator";
 import type { GatewaySettings } from "./gateway";
 import type { OpsIncidentStore } from "./ops-store";
 import type { SalesDealStore } from "./sales-store";
+import type { TradeStore } from "./trade-store";
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 });
+const SECTOR_COLORS = ["#1e6f1d", "#2563eb", "#d97706", "#7c3aed", "#0d9488", "#e11d48"];
+
+function clip(value: string, max: number): string {
+  const s = value.trim().replace(/\s+/g, " ");
+  return s.length <= max ? s : s.slice(0, max - 1).trimEnd() + "…";
+}
 
 export const sketchToUiRequestSchema = z.object({
   conversationId: z.string().trim().min(1).max(120).optional(),
@@ -30,6 +37,7 @@ export interface SketchToUiDeps {
   dataDir: string;
   portfolioSnapshots: PortfolioSnapshotProvider;
   goalProgressProvider: GoalProgressProvider;
+  tradeStore?: TradeStore;
   opsStore?: OpsIncidentStore;
   salesStore?: SalesDealStore;
   now: () => number;
@@ -64,10 +72,13 @@ export async function runSketchToUi(
   );
 
   const widget = generated.widget;
-  const nodes: DynamicCanvasNode[] = [];
-  let dataSource = "Sketch-to-UI · Live sfield grounding";
+  const userHint = `${input.prompt ?? ""} ${widget.title ?? ""} ${widget.body ?? ""}`.toLowerCase();
+  const wantsIndustryHoldings = /\b(industry|sector|holdings?|stocks?|equit(?:y|ies)|allocation|pie|donut|breakdown)\b/i.test(userHint);
 
-  // Ground KPI metrics directly from live sfield / smass domain sources!
+  const nodes: DynamicCanvasNode[] = [];
+  let dataSource = "Verified account data";
+
+  // Ground KPI metrics & charts directly from verified domain sources
   const liveMetrics: Array<{ label: string; value: string; delta?: string }> = [];
   if (input.domainId === "wealth") {
     const profile = input.personaId ? findProfileById(input.personaId) : undefined;
@@ -76,25 +87,82 @@ export async function runSketchToUi(
         deps.portfolioSnapshots.read(profile.syntheticMid).catch(() => null),
         deps.goalProgressProvider.read(profile.syntheticMid).catch(() => null),
       ]);
+      const sectors = deps.tradeStore ? deps.tradeStore.sectorBreakdownFor(profile.personaId) : [];
+
       if (portfolio) {
         const total = portfolio.cashCents + portfolio.equityCents + portfolio.fixedIncomeCents;
         liveMetrics.push(
-          { label: "Total Portfolio", value: formatPortfolioAmount(total), delta: "Live sfield" },
+          { label: "Total Portfolio", value: formatPortfolioAmount(total), delta: "Verified" },
           { label: "Invested Equities", value: formatPortfolioAmount(portfolio.equityCents) },
           { label: "Cash Available", value: formatPortfolioAmount(portfolio.cashCents) },
         );
-        dataSource = "Customer 360 + portfolio.snapshot.read@1.0.0";
+        dataSource = "Portfolio Snapshot & Holdings";
       }
-      if (goal) {
+
+      if (wantsIndustryHoldings && sectors.length >= 2) {
+        const totalEqCents = sectors.reduce((sum, s) => sum + s.marketValueCents, 0);
+        const topSector = sectors[0]!;
+        liveMetrics.push({
+          label: "Top Sector",
+          value: clip(topSector.sector, 36),
+          delta: `${topSector.sharePct}%`,
+        });
+        nodes.push({
+          type: "piechart",
+          title: "Holdings by Industry / Sector",
+          centerLabel: "Equities",
+          centerValue: formatPortfolioAmount(totalEqCents),
+          slices: sectors.slice(0, 8).map((s, idx) => ({
+            label: clip(s.sector, 48),
+            value: Math.round(s.marketValueCents / 100),
+            displayValue: `${formatPortfolioAmount(s.marketValueCents)} (${s.sharePct}%)`,
+            color: SECTOR_COLORS[idx % SECTOR_COLORS.length],
+            highlight: idx === 0,
+          })),
+        });
+        nodes.push({
+          type: "table",
+          caption: "Industry Breakdown (Live Verified Holdings)",
+          columns: ["Industry / Sector", "Symbols", "Market Value", "Share"],
+          rows: sectors.slice(0, 10).map((s) => [
+            clip(s.sector, 80),
+            clip(s.symbols.join(", "), 80),
+            formatPortfolioAmount(s.marketValueCents),
+            `${s.sharePct}%`,
+          ]),
+        });
+        dataSource = "Verified Equity Holdings & Sector Breakdown";
+      } else if (portfolio && portfolio.cashCents + portfolio.equityCents + portfolio.fixedIncomeCents > 0) {
+        // Default asset-mix pie chart if the user drew a chart / allocation sketch without specific industry prompt
+        const slices = [
+          { label: "Equities", value: Math.round(portfolio.equityCents / 100), displayValue: formatPortfolioAmount(portfolio.equityCents), color: "#1e6f1d", highlight: true },
+          { label: "Cash", value: Math.round(portfolio.cashCents / 100), displayValue: formatPortfolioAmount(portfolio.cashCents), color: "#2563eb" },
+          ...(portfolio.fixedIncomeCents > 0
+            ? [{ label: "Fixed Income", value: Math.round(portfolio.fixedIncomeCents / 100), displayValue: formatPortfolioAmount(portfolio.fixedIncomeCents), color: "#d97706" }]
+            : []),
+        ].filter((s) => s.value > 0);
+        if (slices.length >= 2 && /\b(chart|mix|portfolio|overview|dashboard)\b/i.test(userHint)) {
+          const total = portfolio.cashCents + portfolio.equityCents + portfolio.fixedIncomeCents;
+          nodes.push({
+            type: "piechart",
+            title: "Portfolio Allocation",
+            centerLabel: "Total",
+            centerValue: formatPortfolioAmount(total),
+            slices,
+          });
+        }
+      }
+
+      if (goal && !wantsIndustryHoldings) {
         const saved = goal.history.at(-1)?.savedCents ?? 0;
         const pct = Math.min(100, Math.round((saved / Math.max(goal.targetCents, 1)) * 100));
         liveMetrics.push({ label: "Home Goal Progress", value: `${pct}%`, delta: formatPortfolioAmount(saved) });
-        if (!widget.goal) {
+        if (!widget.goal && goal.targetCents > 0) {
           nodes.push({
             type: "progress",
             label: "Home Down-Payment Goal",
-            current: Math.round(saved / 100),
-            target: Math.round(goal.targetCents / 100),
+            current: Math.max(0, Math.round(saved / 100)),
+            target: Math.max(1, Math.round(goal.targetCents / 100)),
             currentDisplay: formatPortfolioAmount(saved),
             targetDisplay: formatPortfolioAmount(goal.targetCents),
           });
@@ -105,103 +173,170 @@ export async function runSketchToUi(
     const inc = deps.opsStore.primaryIncident();
     if (inc) {
       liveMetrics.push(
-        { label: "Active Incident", value: inc.id, delta: inc.severity },
-        { label: "Service", value: inc.service },
+        { label: "Active Incident", value: clip(inc.id, 36), delta: clip(inc.severity, 32) },
+        { label: "Service", value: clip(inc.service, 36) },
         { label: "Error Rate", value: `${inc.errorRatePct}%` },
         { label: "p95 Latency", value: `${inc.p95LatencyMs} ms` },
       );
-      dataSource = "Live Incident Store · ops.incident.read@1.0.0";
+      dataSource = "Live Incident Store";
     }
   } else if (input.domainId === "sales_revops" && deps.salesStore) {
     const deal = deps.salesStore.primaryDeal();
     if (deal) {
       liveMetrics.push(
-        { label: "Primary Deal ARR", value: usd.format(deal.arrUsd), delta: deal.id },
-        { label: "Account", value: deal.accountName },
+        { label: "Primary Deal ARR", value: usd.format(deal.arrUsd), delta: clip(deal.id, 32) },
+        { label: "Account", value: clip(deal.accountName, 36) },
         { label: "Requested Discount", value: `${deal.discountPct}%` },
         { label: "Win Probability", value: `${deal.winProbabilityPct}%` },
       );
-      dataSource = "Live CRM Deal Store · sales.deal.read@1.0.0";
+      dataSource = "Live CRM Deal Store";
     }
   }
 
-  // Merge live verified metrics first, then any additional sketched metrics
+  // Merge live verified metrics first, then any sketched metrics — strictly capped at 4 (dynamicMetricsNodeSchema.max(4))
   const combinedMetrics = [
     ...liveMetrics,
     ...(widget.metrics ?? []).filter(
-      (m) => !liveMetrics.some((live) => live.label.toLowerCase() === m.label.toLowerCase()),
+      (m) => m.label?.trim() && m.value?.trim() && !liveMetrics.some((live) => live.label.toLowerCase() === m.label.toLowerCase()),
     ),
-  ].slice(0, 6);
+  ]
+    .slice(0, 4)
+    .map((m) => ({
+      label: clip(m.label, 48),
+      value: clip(m.value, 36),
+      ...(m.delta?.trim() ? { delta: clip(m.delta, 32) } : {}),
+    }));
 
   if (combinedMetrics.length > 0) {
     nodes.unshift({ type: "metrics", items: combinedMetrics });
   }
 
-  if (widget.goal) {
+  if (widget.goal && !wantsIndustryHoldings && widget.goal.target > 0) {
     nodes.push({
       type: "progress",
-      label: widget.goal.unitLabel || widget.title,
-      current: widget.goal.saved,
-      target: widget.goal.target,
-      currentDisplay: usd.format(widget.goal.saved),
-      targetDisplay: usd.format(widget.goal.target),
+      label: clip(widget.goal.unitLabel || widget.title || "Goal Progress", 160),
+      current: Math.max(0, Number(widget.goal.saved) || 0),
+      target: Math.max(1, Number(widget.goal.target) || 1),
+      currentDisplay: clip(usd.format(Math.max(0, Number(widget.goal.saved) || 0)), 32),
+      targetDisplay: clip(usd.format(Math.max(1, Number(widget.goal.target) || 1)), 32),
     });
   }
 
   if (widget.sliders?.length) {
     const validIds = ["amount", "monthly", "rate", "years"] as const;
-    const normalizedSliders = widget.sliders.map((s, idx) => {
+    const normalizedSliders = widget.sliders.slice(0, 3).map((s, idx) => {
       const id = (validIds as readonly string[]).includes(s.id)
         ? (s.id as typeof validIds[number])
         : validIds[idx % validIds.length];
       const unit: "usd" | "percent" | "years" = s.unit === "months" ? "years" : s.unit;
-      return { ...s, id, unit };
+      const min = Number.isFinite(s.min) ? s.min : 0;
+      const max = Number.isFinite(s.max) && s.max > min ? s.max : min + 100;
+      const step = Number.isFinite(s.step) && s.step > 0 ? s.step : 1;
+      const value = Number.isFinite(s.value) ? Math.min(max, Math.max(min, s.value)) : min;
+      return {
+        id,
+        label: clip(s.label || "Control", 48),
+        min,
+        max,
+        step,
+        value,
+        unit,
+      };
     });
-    nodes.push({
-      type: "sliders",
-      title: "Interactive What-If Controls",
-      formula: "compound_monthly",
-      resultLabel: "Projected Outcome",
-      inputs: normalizedSliders,
-    });
+    if (normalizedSliders.length > 0) {
+      nodes.push({
+        type: "sliders",
+        title: "Interactive What-If Controls",
+        formula: "compound_monthly",
+        resultLabel: "Projected Outcome",
+        inputs: normalizedSliders,
+      });
+    }
   }
 
-  if (widget.columns?.length) {
-    nodes.push({
-      type: "comparison",
-      columns: widget.columns,
-    });
+  // dynamicComparisonNodeSchema requires exactly 2 columns
+  if (widget.columns && widget.columns.length >= 2) {
+    const twoCols = widget.columns.slice(0, 2).map((col) => ({
+      title: clip(col.title || "Option", 56),
+      points: (col.points ?? []).filter((p) => p.trim()).slice(0, 6).map((p) => clip(p, 160)),
+    }));
+    if (twoCols.every((c) => c.points.length > 0)) {
+      nodes.push({
+        type: "comparison",
+        columns: twoCols,
+      });
+    }
   }
 
   if (widget.steps?.length) {
-    nodes.push({
-      type: "checklist",
-      title: "Action Checklist",
-      items: widget.steps,
-    });
+    const cleanSteps = widget.steps.filter((s) => s.trim()).slice(0, 8).map((s) => clip(s, 160));
+    if (cleanSteps.length > 0) {
+      nodes.push({
+        type: "checklist",
+        title: "Action Checklist",
+        items: cleanSteps,
+      });
+    }
   }
 
   if (widget.body?.trim()) {
     nodes.push({
       type: "callout",
       tone: "info",
-      title: generated.source === "copilot_vision" ? "Interpreted from your picture via Vision" : "Generated from your sketch",
-      body: widget.body,
+      title: generated.source === "copilot_vision" ? "Interpreted from your sketch" : "Generated from your sketch",
+      body: clip(widget.body, 600),
     });
   }
 
-  const canvas: DynamicCanvasProps = {
-    badge: widget.badge || "Sketch-to-UI",
-    title: widget.title || "Custom Sketched Dashboard",
-    subtitle: generated.sourceSummary,
+  // Strictly enforce dynamicCanvasSchema node bounds (1..6)
+  const boundedNodes = nodes.slice(0, 6);
+  if (boundedNodes.length === 0) {
+    boundedNodes.push({
+      type: "callout",
+      tone: "info",
+      title: "Custom Dashboard Ready",
+      body: "Layout generated from your sketch and connected to your verified account data.",
+    });
+  }
+
+  const resolvedTitle = wantsIndustryHoldings && (!widget.title || /custom|wireframe|dashboard/i.test(widget.title))
+    ? "Industry-Wise Holdings"
+    : clip(widget.title || "Custom Sketched Dashboard", 96);
+
+  const rawCanvas: DynamicCanvasProps = {
+    badge: clip(widget.badge || (wantsIndustryHoldings ? "Holdings" : "Sketch-to-UI"), 44),
+    title: resolvedTitle,
+    subtitle: clip(generated.sourceSummary, 260),
     generatedBy: generated.source === "synthesizer" ? "synthesizer" : "llm",
-    dataSource,
-    nodes,
-    disclaimer: "Layout generated from your sketch/picture and hydrated with live sfield-verified domain data. Click Pin to Menu to keep it permanently.",
+    dataSource: clip(dataSource, 120),
+    nodes: boundedNodes,
+    disclaimer: "Layout generated from your sketch and bound to your live verified account data. Click Pin to Menu to keep it in your sidebar.",
   };
 
-  const intro = `I turned your ${input.imageName ? `**${input.imageName}**` : "drawing"} into a live **${canvas.title}** dashboard grounded in verified data. Click **Pin to Menu** to keep it permanently in your sidebar!`;
-  const compiled = compileDynamicCanvas(intro, canvas, deps.now() + 24 * 60 * 60 * 1000);
+  // Defensive validation before compileDynamicCanvas so malformed LLM output can never cause a 500
+  const validated = dynamicCanvasSchema.safeParse(rawCanvas);
+  const safeCanvas: DynamicCanvasProps = validated.success
+    ? validated.data
+    : {
+        badge: "Sketch-to-UI",
+        title: resolvedTitle,
+        subtitle: "Generated from your sketch with live verified data.",
+        generatedBy: "synthesizer",
+        dataSource: clip(dataSource, 120),
+        nodes: boundedNodes.filter((n) => n.type === "metrics" || n.type === "piechart" || n.type === "table" || n.type === "callout").slice(0, 4),
+        disclaimer: "Layout generated from your sketch and bound to your live verified account data.",
+      };
+  if (safeCanvas.nodes.length === 0) {
+    safeCanvas.nodes = [{
+      type: "callout",
+      tone: "info",
+      title: resolvedTitle,
+      body: "Generated from your sketch with live verified account data.",
+    }];
+  }
+
+  const intro = `I turned your ${input.imageName ? `**${input.imageName}**` : "drawing"} into a live **${safeCanvas.title}** dashboard grounded in verified data. Click **Pin to Menu** to keep it in your sidebar.`;
+  const compiled = compileDynamicCanvas(intro, safeCanvas, deps.now() + 24 * 60 * 60 * 1000);
 
   return {
     widget,
