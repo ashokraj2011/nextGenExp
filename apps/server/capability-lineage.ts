@@ -26,6 +26,7 @@ import {
   type UxLineageNode,
 } from "../../packages/contracts/capability-lineage";
 import type { ApprovalStore } from "./approval-store";
+import type { ApprovalDispatcher } from "./approval-dispatcher";
 import type { IntegrationTaskStore } from "./integration-tasks";
 import type { OpsIncidentStore } from "./ops-store";
 import type { SalesDealStore } from "./sales-store";
@@ -387,19 +388,40 @@ export function resolveApproverViaTool(
 
   if (customRule && customRule.payload && typeof customRule.payload === "object") {
     const cfg = customRule.payload as Record<string, unknown>;
-    if (cfg.requiresApproval === true) {
+    const minAmountCents = typeof cfg.minAmountCents === "number" ? cfg.minAmountCents : undefined;
+    const minDiscountPct = typeof cfg.minDiscountPct === "number" ? cfg.minDiscountPct : undefined;
+    const severities = Array.isArray(cfg.severities) ? cfg.severities.map((s) => String(s).toUpperCase()) : undefined;
+
+    const amountHit = minAmountCents === undefined || (amountCents ?? 0) >= minAmountCents;
+    const discountHit = minDiscountPct === undefined || (discountPct ?? 0) >= minDiscountPct;
+    const severityHit = !severities || severities.length === 0 || severities.includes(severity);
+
+    if (cfg.requiresApproval !== false && amountHit && discountHit && severityHit) {
       requiresApproval = true;
       riskLevel = (cfg.riskLevel === "high" || cfg.riskLevel === "medium" || cfg.riskLevel === "low") ? cfg.riskLevel : "high";
+      dualControl = cfg.dualControl === true;
       approver = {
         id: String(cfg.approverId ?? "appr_custom"),
         name: String(cfg.approverName ?? "Tenant Policy Approver"),
         role: String(cfg.approverRole ?? "Domain Approver"),
         team: String(cfg.approverTeam ?? "Tenant Governance"),
-        channel: String(cfg.channel ?? "approvals-chat"),
-        slaMinutes: typeof cfg.slaMinutes === "number" ? cfg.slaMinutes : 20,
+        channel: String(cfg.channel ?? "approvals-chat · slack:#approvals"),
+        slaMinutes: typeof cfg.slaMinutes === "number" ? cfg.slaMinutes : 15,
       };
+      if (typeof cfg.escalationName === "string" && cfg.escalationName.trim()) {
+        escalationChain = [{
+          id: "appr_custom_esc",
+          name: cfg.escalationName.trim(),
+          role: typeof cfg.escalationRole === "string" && cfg.escalationRole.trim() ? cfg.escalationRole.trim() : "Escalation Manager",
+        }];
+      }
       policyRef = `system_entities:approval_resolver:${customRule.entityId}@rev${customRule.revision}`;
-      reason = String(cfg.reason ?? "Matched custom approval_resolver rule in system_entities.");
+      const thresholdDetail = minAmountCents !== undefined
+        ? ` (threshold ≥ $${(minAmountCents / 100).toLocaleString("en-US")})`
+        : minDiscountPct !== undefined
+          ? ` (threshold ≥ ${minDiscountPct}%)`
+          : "";
+      reason = String(cfg.reason ?? `Matched custom approval_resolver rule for ${customRule.entityId}${thresholdDetail}.`);
     }
   } else if (ctx.domainId === "wealth") {
     const isBeneficiary = Boolean(payload.beneficiaryName) || /beneficiar/i.test(ctx.action);
@@ -626,7 +648,7 @@ function buildLlmUiCapabilityManifest(entries: CapabilityLineageEntry[], tenantI
   };
 }
 
-function enrichApprovalRecord(record: ApprovalRecord): CapabilityLineageResponse["pendingApprovals"][number] {
+export function enrichApprovalRecord(record: ApprovalRecord): CapabilityLineageResponse["pendingApprovals"][number] {
   const payload = record.payload ?? {};
   const resolvedApprover =
     payload._resolvedApprover && typeof payload._resolvedApprover === "object"
@@ -640,6 +662,13 @@ function enrichApprovalRecord(record: ApprovalRecord): CapabilityLineageResponse
     payload._approvalContext && typeof payload._approvalContext === "object"
       ? (payload._approvalContext as Record<string, unknown>)
       : undefined;
+  const slaDeadlineAt = typeof payload._slaDeadlineAt === "string" ? payload._slaDeadlineAt : undefined;
+  const escalationHistory = Array.isArray(payload._escalationHistory)
+    ? (payload._escalationHistory as CapabilityLineageResponse["pendingApprovals"][number]["escalationHistory"])
+    : undefined;
+  const outboundDeliveries = Array.isArray(payload._outboundDeliveries)
+    ? (payload._outboundDeliveries as CapabilityLineageResponse["pendingApprovals"][number]["outboundDeliveries"])
+    : undefined;
 
   return {
     id: record.id,
@@ -664,6 +693,9 @@ function enrichApprovalRecord(record: ApprovalRecord): CapabilityLineageResponse
     ...(resolvedApprover ? { resolvedApprover } : {}),
     ...(approvalContext ? { approvalContext } : {}),
     ...(resolverTrace ? { resolverTrace } : {}),
+    ...(slaDeadlineAt ? { slaDeadlineAt } : {}),
+    ...(escalationHistory ? { escalationHistory } : {}),
+    ...(outboundDeliveries ? { outboundDeliveries } : {}),
   };
 }
 
@@ -1068,7 +1100,10 @@ function applyActualDomainMutation(input: {
  */
 export function executeGovernedUpdate(
   input: GovernedUpdateRequest,
-  deps: Pick<CapabilityLineageDeps, "approvalStore" | "systemConfig" | "opsStore" | "salesStore" | "writeAudit">,
+  deps: Pick<CapabilityLineageDeps, "approvalStore" | "systemConfig" | "opsStore" | "salesStore" | "writeAudit"> & {
+    dispatcher?: ApprovalDispatcher;
+    origin?: string;
+  },
   operatorName: string,
 ):
   | {
@@ -1144,10 +1179,14 @@ export function executeGovernedUpdate(
     ],
   });
 
+  const dispatched = deps.dispatcher
+    ? deps.dispatcher.dispatchForApproval(record, deps.origin ?? "http://127.0.0.1:4180", "created").record
+    : record;
+
   return {
     status: "pending_approval",
     resolverTrace,
-    approval: enrichApprovalRecord(record),
+    approval: enrichApprovalRecord(dispatched),
   };
 }
 
@@ -1158,7 +1197,9 @@ export function executeGovernedUpdate(
  */
 export function decideGovernedApproval(
   input: GovernedApprovalDecision,
-  deps: Pick<CapabilityLineageDeps, "approvalStore" | "opsStore" | "salesStore" | "writeAudit">,
+  deps: Pick<CapabilityLineageDeps, "approvalStore" | "opsStore" | "salesStore" | "writeAudit"> & {
+    dispatcher?: ApprovalDispatcher;
+  },
   operatorName: string,
 ): { ok: true; approval: CapabilityLineageResponse["pendingApprovals"][number] } | { ok: false; status: number; code: string; message: string } {
   const existing = deps.approvalStore.findById(input.approvalId);
@@ -1187,7 +1228,17 @@ export function decideGovernedApproval(
       approvalId: decided.record.id,
       summary: `Denied by ${actor}${input.comment ? `: ${input.comment}` : ""}`,
     });
-    return { ok: true, approval: enrichApprovalRecord(decided.record) };
+    const enriched = enrichApprovalRecord(decided.record);
+    deps.dispatcher?.emitChange({
+      approvalId: enriched.id,
+      status: enriched.status,
+      eventType: "denied",
+      resolvedApprover: enriched.resolvedApprover,
+      decidedBy: enriched.decidedBy,
+      comment: enriched.comment,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true, approval: enriched };
   }
 
   const claimed = deps.approvalStore.claimForExecution(input.approvalId);
@@ -1221,7 +1272,18 @@ export function decideGovernedApproval(
       sfieldRunId: exec.sfieldRunId,
       responsePreview: exec.responsePreview,
     });
-    return { ok: true, approval: enrichApprovalRecord(executed ?? claimed.record) };
+    const enriched = enrichApprovalRecord(executed ?? claimed.record);
+    deps.dispatcher?.emitChange({
+      approvalId: enriched.id,
+      status: enriched.status,
+      eventType: "approved_executed",
+      resolvedApprover: enriched.resolvedApprover,
+      decidedBy: enriched.decidedBy,
+      comment: enriched.comment,
+      executionResult: enriched.executionResult,
+      updatedAt: new Date().toISOString(),
+    });
+    return { ok: true, approval: enriched };
   } catch (err) {
     deps.approvalStore.releaseClaim(claimed.record.id);
     return {

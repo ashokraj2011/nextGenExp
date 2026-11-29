@@ -317,4 +317,34 @@ export class ApprovalStore {
     });
     return updated;
   }
+
+  /**
+   * Updates internal approval routing/delivery metadata (e.g. outbound webhook receipts or SLA escalation)
+   * on a pending approval and recomputes its payload digest atomically so signed execution stays intact.
+   */
+  updateRoutingMetadata(id: string, metadataPatch: Record<string, unknown>, extraSummary?: string): ApprovalRecord | undefined {
+    this.sweepExpired();
+    const existing = this.state.records.find((r) => r.id === id);
+    if (!existing || existing.status !== "pending") return undefined;
+    const nextPayload = { ...existing.payload, ...metadataPatch };
+    const nextDigest = computeApprovalDigest({
+      targetKind: existing.targetKind,
+      sfieldToolRef: existing.sfieldToolRef,
+      domain: existing.domain,
+      recordId: existing.recordId,
+      action: existing.action,
+      payload: nextPayload,
+    });
+    const updated: ApprovalRecord = {
+      ...existing,
+      payload: nextPayload,
+      payloadDigest: nextDigest,
+      ...(extraSummary ? { summary: extraSummary.slice(0, 400) } : {}),
+    };
+    this.save({
+      ...this.state,
+      records: this.state.records.map((r) => (r.id === id ? updated : r)),
+    });
+    return updated;
+  }
 }

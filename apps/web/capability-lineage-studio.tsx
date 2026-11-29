@@ -17,6 +17,7 @@ import {
   Sparkles,
   Wrench,
   XCircle,
+  Zap,
 } from "lucide-react";
 import type { DomainPackId } from "../../packages/contracts/domain-packs";
 import type {
@@ -184,6 +185,22 @@ export function ApprovalLoopCard({
     }
   }
 
+  async function escalate(approvalId: string) {
+    setBusyId(approvalId);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.escalateCapabilityApproval(approvalId, "SLA escalation triggered from Approval Loop");
+      setApprovals((prev) => prev.map((a) => (a.id === approvalId ? res.approval : a)));
+      setNotice(`Escalated ${approvalId} to ${res.escalation.toApprover} (${res.escalation.toRole}) and sent ${res.deliveries.length} signed notification(s).`);
+      onChanged?.();
+    } catch (e) {
+      setError(toolSetupErrorMessage(e));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <section className="admin-card" aria-label="Approval Loop Queue" style={{ display: "grid", gap: "10px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
@@ -264,6 +281,36 @@ export function ApprovalLoopCard({
                   </div>
                 )}
 
+                {item.escalationHistory && item.escalationHistory.length > 0 && (
+                  <div style={{ fontSize: "0.73rem", background: "#fef3c7", border: "1px solid #fcd34d", borderRadius: "7px", padding: "5px 9px", color: "#92400e" }}>
+                    <strong>SLA Escalations ({item.escalationHistory.length}):</strong>{" "}
+                    {item.escalationHistory.map((e, i) => (
+                      <span key={i}>{i > 0 ? " → " : ""}{e.fromApprover} → <strong>{e.toApprover}</strong> ({e.toRole})</span>
+                    ))}
+                  </div>
+                )}
+
+                {item.outboundDeliveries && item.outboundDeliveries.length > 0 && (
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center", fontSize: "0.71rem" }}>
+                    <span style={{ color: "var(--muted)", fontWeight: 600 }}>Dispatched:</span>
+                    {item.outboundDeliveries.slice(-3).map((d) => (
+                      <span key={d.id} style={{ padding: "2px 7px", borderRadius: "999px", background: "#e0f2fe", color: "#075985" }}>
+                        {d.channel} ({d.status})
+                      </span>
+                    ))}
+                    {isPending && item.outboundDeliveries[item.outboundDeliveries.length - 1] && (
+                      <a
+                        href={item.outboundDeliveries[item.outboundDeliveries.length - 1]!.signedApproveUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        style={{ color: "var(--teal-dark)", fontWeight: 600 }}
+                      >
+                        Signed 1-click Approve link ↗
+                      </a>
+                    )}
+                  </div>
+                )}
+
                 {item.approvalContext && (
                   <details style={{ fontSize: "0.73rem" }}>
                     <summary style={{ cursor: "pointer", color: "var(--teal-dark)", fontWeight: 600 }}>
@@ -299,6 +346,15 @@ export function ApprovalLoopCard({
                     >
                       <CheckCircle2 size={13} />
                       {busyId === item.id ? "Executing…" : `Approve as ${item.resolvedApprover?.name ?? "Approver"} & Execute`}
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={busyId === item.id}
+                      onClick={() => void escalate(item.id)}
+                      style={{ padding: "5px 10px", fontSize: "0.75rem", color: "#92400e", borderColor: "#fcd34d", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                    >
+                      <Zap size={13} /> Escalate SLA
                     </button>
                     <button
                       type="button"

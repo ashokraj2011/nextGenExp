@@ -1446,3 +1446,132 @@ test("UX -> Data Model -> Tools lineage distinguishes SELECT vs UPDATE, feeds Dy
   });
   assert.equal(chatApprovals.cards[0]?.kind, "approval_loop");
 });
+
+test("end-to-end #1 + #3 + #4: compound System Config Copilot approval rules, Customer Chat governed inline edit, SLA escalation, HMAC-signed callback, and live SSE stream", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // #4: Compound multi-step System Config Copilot creates a custom approval_resolver rule AND exports a tenant bundle
+  const compound = await client.request<{
+    reply: string;
+    cards: Array<{ kind: string; entities?: Array<{ kind: string; entityId: string }>; bundle?: { entities: Array<{ kind: string; entityId: string }> } }>;
+  }>("/api/admin/system-copilot", {
+    message: "Add an approval rule for funding.transfer.execute@1.0.0 above $5,000 routing to Maya Patel (Risk Lead) with 10m SLA escalating to Jordan Lee (CRO), then export tenant bundle",
+  });
+  assert.ok(compound.reply.includes("2-step"));
+  assert.equal(compound.cards[0]?.kind, "system_catalog");
+  assert.equal(compound.cards[1]?.kind, "system_bundle");
+  assert.ok(compound.cards[1]?.bundle?.entities.some((e) => e.kind === "approval_resolver" && e.entityId === "funding.transfer.execute@1.0.0"));
+
+  // #1: Customer Chat queries editable capabilities for wealth domain
+  const caps = await client.request<{
+    domainId: string;
+    entries: Array<{ modelId: string; fields: Array<{ key: string; access: string }> }>;
+  }>("/api/chat-capabilities?domain=wealth");
+  assert.equal(caps.domainId, "wealth");
+  const portfolioCap = caps.entries.find((e) => e.modelId === "wealth.portfolio");
+  assert.ok(portfolioCap?.fields.some((f) => f.key === "cashCents" && f.access === "updatable"));
+  assert.ok(portfolioCap?.fields.some((f) => f.key === "totalCents" && f.access === "read_only"));
+
+  // #1 + #4: Customer submits inline edit for $6,000 (below old $10k built-in threshold, ABOVE new $5k custom rule!)
+  const updateRes = await client.request<{
+    status: string;
+    resolverTrace: { approver: { name: string; role: string }; policyRef: string };
+    approval: {
+      id: string;
+      status: string;
+      resolvedApprover?: { name: string; role: string };
+      outboundDeliveries?: Array<{ channel: string; status: string; signedApproveUrl: string; signedDenyUrl: string }>;
+    };
+  }>(
+    "/api/chat-governed-update",
+    {
+      domainId: "wealth",
+      toolRef: "funding.transfer.execute@1.0.0",
+      entityId: "wealth.portfolio",
+      recordId: "cust_alice",
+      action: "funding_transfer",
+      payload: { amountCents: 600_000, fundingMethod: "ach_checking" },
+      metadata: { channel: "customer_chat_inline_edit" },
+    },
+    202,
+  );
+  assert.equal(updateRes.status, "pending_approval");
+  assert.equal(updateRes.resolverTrace.approver.name, "Maya Patel");
+  assert.equal(updateRes.resolverTrace.approver.role, "Risk Lead");
+  assert.ok(updateRes.resolverTrace.policyRef.includes("system_entities:approval_resolver:funding.transfer.execute@1.0.0"));
+  assert.ok((updateRes.approval.outboundDeliveries?.length ?? 0) >= 1);
+
+  // Open live SSE stream for Customer Chat card!
+  const sseAbort = new AbortController();
+  const sseRes = await fetch(`${app.url}/api/chat-approvals-stream?approvalId=${encodeURIComponent(updateRes.approval.id)}`, {
+    signal: sseAbort.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  const reader = sseRes.body!.getReader();
+  const decoder = new TextDecoder();
+  const events: Array<{ eventType: string; status: string; resolvedApprover?: { name: string }; decidedBy?: string }> = [];
+  let sseBuffer = "";
+  const readUntil = async (predicate: () => boolean, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate() && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      sseBuffer += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = sseBuffer.indexOf("\n\n")) >= 0) {
+        const chunk = sseBuffer.slice(0, idx);
+        sseBuffer = sseBuffer.slice(idx + 2);
+        const dataLine = chunk.split("\n").find((l) => l.startsWith("data: "));
+        if (dataLine) events.push(JSON.parse(dataLine.slice(6)) as (typeof events)[number]);
+      }
+    }
+  };
+
+  // Receive initial pending SSE snapshot
+  await readUntil(() => events.length >= 1);
+  assert.equal(events[0]?.status, "pending");
+  assert.equal(events[0]?.resolvedApprover?.name, "Maya Patel");
+
+  // #3: Trigger SLA Escalation -> promotes Maya Patel -> Jordan Lee (CRO) & broadcasts live SSE event!
+  const escalated = await client.request<{
+    ok: true;
+    escalation: { fromApprover: string; toApprover: string; toRole: string };
+    deliveries: Array<{ signedApproveUrl: string }>;
+  }>("/api/admin/capability-approval-escalate", {
+    approvalId: updateRes.approval.id,
+    reason: "10m SLA elapsed",
+  });
+  assert.equal(escalated.escalation.toApprover, "Jordan Lee");
+  assert.equal(escalated.escalation.toRole, "CRO");
+  await readUntil(() => events.some((e) => e.eventType === "escalated"));
+  assert.equal(events.find((e) => e.eventType === "escalated")?.resolvedApprover?.name, "Jordan Lee");
+
+  // #3: Tampered HMAC callback token is rejected (401)
+  const badCallback = await fetch(`${app.url}/api/approvals/callback?token=tampered.signature`);
+  assert.equal(badCallback.status, 401);
+
+  // #3 + #1: Click the real HMAC-signed 1-click approve callback URL -> executes & pushes live SSE approved_executed!
+  const signedUrl = escalated.deliveries[0]!.signedApproveUrl;
+  const cbRes = await fetch(signedUrl, { headers: { Accept: "application/json" } });
+  assert.equal(cbRes.status, 200);
+  const cbJson = (await cbRes.json()) as { ok: true; via: string; approval: { status: string; decidedBy?: string; executionResult?: { sfieldRunId: string } } };
+  assert.equal(cbJson.via, "signed_callback");
+  assert.equal(cbJson.approval.status, "executed");
+  assert.equal(cbJson.approval.decidedBy, "Jordan Lee");
+  assert.ok(cbJson.approval.executionResult?.sfieldRunId.startsWith("run_upd_"));
+
+  await readUntil(() => events.some((e) => e.eventType === "approved_executed"));
+  const finalEv = events.find((e) => e.eventType === "approved_executed");
+  assert.equal(finalEv?.status, "executed");
+  assert.equal(finalEv?.decidedBy, "Jordan Lee");
+
+  sseAbort.abort();
+
+  // Clean up custom rule via compound chat
+  const cleanup = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Delete approval rule for funding.transfer.execute@1.0.0 and show system catalog",
+  });
+  assert.ok(cleanup.reply.includes("Deleted custom"));
+});

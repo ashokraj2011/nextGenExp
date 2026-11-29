@@ -772,6 +772,15 @@ export const api = {
     >("/api/admin/capability-update", input),
   decideCapabilityApproval: (input: import("../../packages/contracts/capability-lineage").GovernedApprovalDecision) =>
     request<{ ok: true; approval: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"][number] }>("/api/admin/capability-approval-decide", input),
+  escalateCapabilityApproval: (approvalId: string, reason?: string) =>
+    request<{ ok: true; approval: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"][number]; escalation: import("../../packages/contracts/capability-lineage").EscalationEvent; deliveries: import("../../packages/contracts/capability-lineage").OutboundApprovalDelivery[] }>("/api/admin/capability-approval-escalate", { approvalId, ...(reason ? { reason } : {}) }),
+  chatCapabilities: (domainId: DomainPackId) =>
+    request<{ domainId: DomainPackId; approverResolverToolRef: string; entries: import("../../packages/contracts/capability-lineage").CapabilityLineageEntry[]; pendingApprovals: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"] }>(`/api/chat-capabilities?domain=${encodeURIComponent(domainId)}`),
+  chatGovernedUpdate: (input: import("../../packages/contracts/capability-lineage").GovernedUpdateRequest) =>
+    request<
+      | { status: "executed"; resolverTrace: import("../../packages/contracts/capability-lineage").ApprovalResolverResult; executionResult: { sfieldRunId: string; summary: string; responsePreview: string } }
+      | { status: "pending_approval"; resolverTrace: import("../../packages/contracts/capability-lineage").ApprovalResolverResult; approval: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"][number] }
+    >("/api/chat-governed-update", input),
   handoffs: () => request<import("../../packages/contracts/handoff").HandoffInboxView>("/api/admin/handoffs"),
   activeHandoff: (personaId: string) => request<{ ticket: import("../../packages/contracts/handoff").HandoffTicket | null }>(`/api/handoffs/active?personaId=${encodeURIComponent(personaId)}`),
   createHandoff: (input: import("../../packages/contracts/handoff").CreateHandoffInput) => request<{ ticket: import("../../packages/contracts/handoff").HandoffTicket }>("/api/handoffs", input),

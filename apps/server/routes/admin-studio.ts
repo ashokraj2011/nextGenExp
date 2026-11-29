@@ -14,14 +14,17 @@ import { capabilityTools } from "../../../packages/capabilities";
 import { customer360ProfileInputSchema, type Customer360AdminRecord } from "../../../packages/contracts/customer-360";
 import {
   approvalResolverContextSchema,
+  approvalResolverRuleInputSchema,
   domainPackIdSchema,
   governedApprovalDecisionSchema,
   governedUpdateRequestSchema,
 } from "../../../packages/contracts/capability-lineage";
 import type { DomainPackId } from "../../../packages/contracts/domain-packs";
+import type { ApprovalDispatcher } from "../approval-dispatcher";
 import {
   buildCapabilityLineageView,
   decideGovernedApproval,
+  enrichApprovalRecord,
   executeGovernedUpdate,
   resolveApproverViaTool,
 } from "../capability-lineage";
@@ -63,7 +66,7 @@ import {
 } from "../../../packages/contracts/system-config";
 import type { IntegrationTaskService, IntegrationTaskStore } from "../integration-tasks";
 import type { SystemConfigStore } from "../system-config-store";
-import { handleSystemCopilotMessage, reloadAllControlPlaneStores } from "../system-copilot";
+import { handleSystemCopilotMessageAsync, reloadAllControlPlaneStores } from "../system-copilot";
 import type { KnowledgeBaseStore } from "../knowledge-base";
 import { discoverMcpServer, mcpToolConnector } from "../mcp-discovery";
 import { mcpExposureConfigSchema, STANDALONE_SFIELD_MCP_TOOLS, type McpExposureStore } from "../mcp-exposure-store";
@@ -187,6 +190,7 @@ export interface AdminStudioRouteDeps {
   uxEvolution: UxEvolutionStore;
   tradeStore: TradeStore;
   approvalStore: ApprovalStore;
+  approvalDispatcher: ApprovalDispatcher;
   connectorStore: ConnectorStore;
   workflowEngine: WorkflowEngine;
   writeAudit: WriteAuditStore;
@@ -216,7 +220,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     store, runtime, gateway, dataDir, experience, registry, membership, portfolioSnapshots,
     goalProgressProvider, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
-    approvalStore, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
+    approvalStore, approvalDispatcher, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
     integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
@@ -967,7 +971,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const input = await body(req, governedUpdateRequestSchema, 16 * 1024);
     const outcome = executeGovernedUpdate(
       input,
-      { approvalStore, systemConfig, opsStore, salesStore, writeAudit },
+      { approvalStore, systemConfig, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
       requireOperator(),
     );
     json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
@@ -977,11 +981,49 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const input = await body(req, governedApprovalDecisionSchema, 8 * 1024);
     const outcome = decideGovernedApproval(
       input,
-      { approvalStore, opsStore, salesStore, writeAudit },
+      { approvalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher },
       requireOperator(),
     );
     if (!outcome.ok) throw new ApiError(outcome.status, outcome.code, outcome.message);
     json(res, outcome);
+    return true;
+  }
+  if (id === "capability-approval-escalate" && method === "POST") {
+    const input = await body(
+      req,
+      z.object({ approvalId: z.string().trim().min(1).max(80), reason: z.string().trim().max(240).optional() }).strict(),
+      4 * 1024,
+    );
+    const esc = approvalDispatcher.escalateApproval(input.approvalId, origin, input.reason);
+    if (!esc.ok) throw new ApiError(esc.status, esc.code, esc.message);
+    json(res, { ok: true, approval: enrichApprovalRecord(esc.record), escalation: esc.escalation, deliveries: esc.deliveries });
+    return true;
+  }
+  if (id === "approval-resolver-rule" && method === "POST") {
+    const rule = await body(req, approvalResolverRuleInputSchema, 8 * 1024);
+    const saved = systemConfig.upsert({
+      domainId: rule.domainId,
+      kind: "approval_resolver",
+      entityId: rule.toolRef,
+      label: rule.label ?? `${rule.approverRole} rule for ${rule.toolRef}`,
+      status: "published",
+      payload: rule,
+      updatedBy: requireOperator(),
+      changeNote: `Saved custom approval_resolver rule for ${rule.toolRef}`,
+    });
+    json(res, { entity: saved });
+    return true;
+  }
+  if (id === "approval-resolver-rule-delete" && method === "POST") {
+    const input = await body(req, z.object({ domainId: domainPackIdSchema, toolRef: z.string().trim().min(1).max(120) }).strict(), 4 * 1024);
+    const removed = systemConfig.remove({
+      domainId: input.domainId,
+      kind: "approval_resolver",
+      entityId: input.toolRef,
+      updatedBy: requireOperator(),
+      changeNote: `Deleted custom approval_resolver rule for ${input.toolRef}`,
+    });
+    json(res, { deleted: removed });
     return true;
   }
   if (id === "system-copilot" && method === "POST") {
@@ -989,13 +1031,17 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     try {
       json(
         res,
-        handleSystemCopilotMessage(message, {
+        await handleSystemCopilotMessageAsync(message, {
           systemConfig,
           sphotonCatalog,
           integrationTasks,
           mcpExposure,
           operatorName: requireOperator(),
           buildLineage: () => getCapabilityLineage(),
+          dispatcher: approvalDispatcher,
+          origin,
+          gateway,
+          dataDir,
         }),
       );
       return true;

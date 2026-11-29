@@ -50,6 +50,14 @@ import { dealDecisionInputSchema, dealUpsertInputSchema } from "../../packages/c
 import { ConnectorStore } from "./connector-store";
 import { connectorInvokeInputSchema, connectorUpsertSchema } from "../../packages/contracts/connector";
 import { ApprovalStore } from "./approval-store";
+import { ApprovalDispatcher } from "./approval-dispatcher";
+import {
+  buildCapabilityLineageView,
+  decideGovernedApproval,
+  enrichApprovalRecord,
+  executeGovernedUpdate,
+} from "./capability-lineage";
+import { governedUpdateRequestSchema } from "../../packages/contracts/capability-lineage";
 import { PublicationReviews, type PublicationResult } from "./publication-reviews";
 import { studioPublicationPlans } from "./studio-publications";
 import { approvalDecisionInputSchema, approvalPolicySettingsSchema, type ApprovalRecord } from "../../packages/contracts/approval";
@@ -379,6 +387,7 @@ export async function startApp(options: Options) {
   const connectorStore = new ConnectorStore(options.dataDir);
   const approvalStore = new ApprovalStore(options.dataDir);
   const omnichannelStore = new OmnichannelStore(options.dataDir);
+  const approvalDispatcher = new ApprovalDispatcher(approvalStore, omnichannelStore);
   approvalStore.setOnCreated((record) => {
     const port = (server.address() as AddressInfo | null)?.port ?? options.port ?? 4180;
     omnichannelStore.notifyApprovalSync(record, `http://127.0.0.1:${port}`);
@@ -992,7 +1001,8 @@ export async function startApp(options: Options) {
       const thread = experience.createConversation(principalId, personaId, input.scenarioId ?? demo.defaultScenarioId, audience, input.domainId, operator, test && { tools: test.setup }, input.folderId);
       return json(res, { ...presentConversation(thread), turns: [] }, 201);
     };
-    const internalApi = ["admin", "debug", "pzn", "approvals", "connectors", "ops", "ops-incidents", "sales", "sales-deals", "workflows", "workflow-runs", "mcp", "ag-ui"].includes(resource)
+    const internalApi = ["admin", "debug", "pzn", "connectors", "ops", "ops-incidents", "sales", "sales-deals", "workflows", "workflow-runs", "mcp", "ag-ui"].includes(resource)
+      || (resource === "approvals" && id !== "callback")
       || (resource === "integrations" && id !== "demo-mcp" && id !== "callbacks")
       || (resource === "proactive" && id === "trigger");
     if (internalApi) {
@@ -1167,11 +1177,112 @@ export async function startApp(options: Options) {
       store, runtime, gateway: options.gateway ?? null, dataDir: options.dataDir, experience,
       registry, membership, portfolioSnapshots, goalProgressProvider, recommendationRegistry, opsStore, salesStore,
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
-      omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, connectorStore,
+      omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
       verticalFactory, piiFirewall, sphotonCatalog, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
     })) return;
+    if (resource === "approvals" && id === "callback" && !operation && (method === "GET" || method === "POST")) {
+      const token = method === "GET"
+        ? (url.searchParams.get("token") ?? "")
+        : (await body(req, z.object({ token: z.string().trim().min(10).max(2000), comment: z.string().trim().max(240).optional() }).strict(), 8 * 1024)).token;
+      const verified = approvalDispatcher.verifyActionToken(token);
+      if (!verified.ok) throw new ApiError(401, "invalid_approval_token", verified.message);
+      const outcome = decideGovernedApproval(
+        {
+          approvalId: verified.payload.approvalId,
+          decision: verified.payload.decision,
+          actor: verified.payload.approverName,
+          comment: `Decided via HMAC-signed 1-click callback link`,
+        },
+        { approvalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher },
+        verified.payload.approverName,
+      );
+      if (!outcome.ok) throw new ApiError(outcome.status, outcome.code, outcome.message);
+      const wantsHtml = method === "GET" && (req.headers.accept ?? "").includes("text/html");
+      if (wantsHtml) {
+        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+        res.end(`<!doctype html><html><body style="font-family:system-ui;padding:32px;max-width:560px;margin:auto"><h2>Approval ${outcome.approval.status}</h2><p><strong>${outcome.approval.title}</strong> was <strong>${outcome.approval.status}</strong> by ${outcome.approval.decidedBy ?? verified.payload.approverName}.</p>${outcome.approval.executionResult ? `<p>Executed: <code>${outcome.approval.executionResult.sfieldRunId}</code> — ${outcome.approval.executionResult.summary}</p>` : ""}</body></html>`);
+        return;
+      }
+      return json(res, { ok: true, via: "signed_callback", approval: outcome.approval });
+    }
+    if (resource === "chat-capabilities" && !id && method === "GET") {
+      const rawDomain = url.searchParams.get("domain") || "wealth";
+      const parsedDomain = z.enum(domainPackIds).safeParse(rawDomain);
+      if (!parsedDomain.success) throw new ApiError(400, "domain_invalid", "Choose a valid domain.");
+      const view = buildCapabilityLineageView(
+        {
+          tenantId: serverTenantId,
+          sphotonCatalog,
+          integrationTasks,
+          approvalStore,
+          systemConfig,
+          opsStore,
+          salesStore,
+          writeAudit,
+          downstreamByDomain: (dom) => ({
+            uiLayouts: store.publishedUiLayouts(dom).map((l) => ({ id: l.id, name: l.design.name || l.id, refs: [JSON.stringify(l.design)] })),
+            widgets: [],
+            ccreRules: [],
+          }),
+        },
+        parsedDomain.data,
+      );
+      return json(res, {
+        domainId: parsedDomain.data,
+        approverResolverToolRef: view.approverResolverToolRef,
+        entries: view.entries,
+        pendingApprovals: view.pendingApprovals.slice(0, 12),
+      });
+    }
+    if (resource === "chat-governed-update" && !id && method === "POST") {
+      const input = await body(req, governedUpdateRequestSchema, 16 * 1024);
+      const actor = input.requestedBy?.trim() || operator || selectedProfile || "customer";
+      const outcome = executeGovernedUpdate(
+        { ...input, requestedBy: actor },
+        { approvalStore, systemConfig, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
+        actor,
+      );
+      return json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
+    }
+    if (resource === "chat-approvals-stream" && !id && method === "GET") {
+      const approvalId = url.searchParams.get("approvalId") || "*";
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+      });
+      streams.add(res);
+      const sendEvent = (data: unknown) => {
+        if (!res.writableEnded) res.write(`event: approval_update\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      if (approvalId !== "*") {
+        const current = approvalStore.findById(approvalId);
+        if (current) {
+          const enriched = enrichApprovalRecord(current);
+          sendEvent({
+            approvalId: enriched.id,
+            status: enriched.status,
+            eventType: enriched.status === "executed" ? "approved_executed" : enriched.status === "denied" ? "denied" : "created",
+            resolvedApprover: enriched.resolvedApprover,
+            decidedBy: enriched.decidedBy,
+            comment: enriched.comment,
+            slaDeadlineAt: enriched.slaDeadlineAt,
+            escalationHistory: enriched.escalationHistory,
+            outboundDeliveries: enriched.outboundDeliveries,
+            executionResult: enriched.executionResult,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+      const unsub = approvalDispatcher.subscribe(approvalId, (ev) => sendEvent(ev));
+      req.on("close", () => {
+        unsub();
+        streams.delete(res);
+      });
+      return;
+    }
     if (resource === "goals") {
       const goalPersona = url.searchParams.get("personaId") || demo.defaultPersonaId;
       if (method === "GET" && !id) {
@@ -1878,6 +1989,7 @@ export async function startApp(options: Options) {
     /** For tests: direct access to the sfield runtime and approval store (e.g. to call tools with forged approvals). */
     internals: { runtime, approvalStore, telemetry, piiFirewall, workflowEngine, connectorStore, integrationService, handoffStore, knowledgeBase, evalRunner },
     async close() {
+      approvalDispatcher.stopBackgroundSweep();
       for (const stream of streams) stream.end();
       await vite?.close();
       await new Promise<void>((accept, reject) => server.close((error) => error ? reject(error) : accept()));

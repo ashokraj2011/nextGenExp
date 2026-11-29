@@ -167,6 +167,52 @@ export const governedApprovalDecisionSchema = z.object({
 });
 export type GovernedApprovalDecision = z.infer<typeof governedApprovalDecisionSchema>;
 
+export const outboundApprovalDeliverySchema = z.object({
+  id: z.string(),
+  approvalId: z.string(),
+  channel: z.string(),
+  recipient: z.string(),
+  recipientRole: z.string(),
+  eventType: z.enum(["created", "escalated"]),
+  status: z.enum(["delivered", "webhook_sent", "webhook_failed"]),
+  signedApproveUrl: z.string(),
+  signedDenyUrl: z.string(),
+  webhookUrl: z.string().optional(),
+  sentAt: z.string(),
+});
+export type OutboundApprovalDelivery = z.infer<typeof outboundApprovalDeliverySchema>;
+
+export const escalationEventSchema = z.object({
+  fromApprover: z.string(),
+  toApprover: z.string(),
+  toRole: z.string(),
+  reason: z.string(),
+  escalatedAt: z.string(),
+});
+export type EscalationEvent = z.infer<typeof escalationEventSchema>;
+
+export const approvalResolverRuleInputSchema = z.object({
+  domainId: domainPackIdSchema,
+  toolRef: z.string().trim().min(1).max(120),
+  label: z.string().trim().min(1).max(120).optional(),
+  requiresApproval: z.boolean().default(true),
+  minAmountCents: z.number().int().nonnegative().optional(),
+  minDiscountPct: z.number().min(0).max(100).optional(),
+  severities: z.array(z.string()).optional(),
+  riskLevel: z.enum(["low", "medium", "high"]).default("high"),
+  dualControl: z.boolean().default(false),
+  approverId: z.string().trim().min(1).max(80).optional(),
+  approverName: z.string().trim().min(1).max(80),
+  approverRole: z.string().trim().min(1).max(80),
+  approverTeam: z.string().trim().min(1).max(80).default("Tenant Governance"),
+  channel: z.string().trim().min(1).max(140).default("approvals-chat · slack:#approvals"),
+  slaMinutes: z.number().int().min(1).max(1440).default(15),
+  escalationName: z.string().trim().max(80).optional(),
+  escalationRole: z.string().trim().max(80).optional(),
+  reason: z.string().trim().max(240).optional(),
+});
+export type ApprovalResolverRuleInput = z.infer<typeof approvalResolverRuleInputSchema>;
+
 export interface CapabilityLineageResponse {
   tenantId: string;
   generatedAt: string;
@@ -210,5 +256,8 @@ export interface CapabilityLineageResponse {
     resolvedApprover?: ResolvedApprover;
     approvalContext?: Record<string, unknown>;
     resolverTrace?: ApprovalResolverResult;
+    slaDeadlineAt?: string;
+    escalationHistory?: EscalationEvent[];
+    outboundDeliveries?: OutboundApprovalDelivery[];
   }>;
 }

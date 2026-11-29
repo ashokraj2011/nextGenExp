@@ -21,6 +21,7 @@ import {
 } from "../../packages/contracts/surface";
 import { DynamicCanvasBlock } from "./dynamic-canvas";
 import { PortfolioSnapshotBlock } from "./portfolio-snapshot";
+import { InlineGovernedEditBar } from "./inline-governed-edit";
 import { GoalProgressDetails } from "./goal-progress";
 import { StreamingRichText } from "./live-grounding";
 import { VerifiedProvenanceBadge } from "./verified-provenance";
@@ -412,7 +413,10 @@ function FundingOptionsBlock({ methods }: FundingOptions) {
 function ChatPortfolio(props: z.infer<typeof portfolioSnapshot.schema>) {
   const { askPrompt } = useContext(ExperienceControls);
   const { pendingPortfolio } = useContext(SurfaceActions);
-  return <PortfolioSnapshotBlock {...props} onExploreAllocation={askPrompt} allowSimulation={pendingPortfolio || Boolean(askPrompt)} />;
+  return <>
+    <PortfolioSnapshotBlock {...props} onExploreAllocation={askPrompt} allowSimulation={pendingPortfolio || Boolean(askPrompt)} />
+    <InlineGovernedEditBar domainId="wealth" modelId="wealth.portfolio" uxSurfaceId="chat_wealth_portfolio" />
+  </>;
 }
 
 type ComparisonProps = z.infer<typeof comparison.schema>;
@@ -535,6 +539,12 @@ function ContentBlock({ block, form, onAction }: {
         extraMonthlyCents={savingsOption?.extraMonthlyCents}
         onPreview={savingsOption && inlineAction ? () => inlineAction(savingsOption.actionId) : undefined}
         onExplorePrompt={controls.askPrompt} />}
+      {block.component === goalProgressCard.name && (
+        <InlineGovernedEditBar domainId="wealth" modelId="wealth.home_goal" uxSurfaceId="chat_wealth_goal" />
+      )}
+      {block.component === "PznMetricSummary" && (
+        <InlineGovernedEditBar domainId="wealth" modelId="wealth.balances" uxSurfaceId="chat_wealth_balances" />
+      )}
       <CardSources sources={props.sources} disclosures={props.disclosures} />
     </section>
   );
