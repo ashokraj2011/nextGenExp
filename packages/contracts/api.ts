@@ -132,6 +132,29 @@ export type SurfaceArbitrationTrace = {
   suppressed: Array<{ uiClass: "tasks" | "nba"; id: string; title: string; reason: string }>;
   arbitrationLog: Array<{ uiClass: string; outcome: string; itemId: string; reason: string }>;
 };
+export type ContextualContinuityItem = {
+  id: string;
+  label: string;
+  detail?: string;
+  badge?: string;
+  prompt: string;
+  /** Optional conversation ID when continuing a past interaction thread. */
+  conversationId?: string;
+  /** Optional special action kind (e.g. preview_funding for unfunded accounts). */
+  actionKind?: "prompt" | "preview_funding";
+};
+export type ContextualContinuityCard = {
+  /** Concise contextual follow-up prompt shown right below the assistant's reply. */
+  headline: string;
+  /** Verified Customer 360 status highlights (never fabricated). */
+  customerSummary?: string;
+  /** Recent past interactions / threads the customer can resume. */
+  recentTopics: ContextualContinuityItem[];
+  /** Pending items surfaced from Customer 360, goals, approvals, or domain queues. */
+  pendingItems: ContextualContinuityItem[];
+  /** Quick "looking for something else?" options. */
+  somethingElse: ContextualContinuityItem[];
+};
 export type TurnView = {
   id: string;
   conversationId: string;
@@ -150,6 +173,8 @@ export type TurnView = {
   surfaceArbitration?: SurfaceArbitrationTrace;
   piiRedaction?: PiiRedactionTrace;
   nextBestAction?: NextBestActionCard;
+  /** Customer 360 + past-interaction continuity suggestions for unmapped / small-talk turns. */
+  contextualContinuity?: ContextualContinuityCard;
   /** Read-only, verified account surface published while recommendations are pending. */
   previewExperience?: DisplayExperience;
   experience?: DisplayExperience;

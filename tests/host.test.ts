@@ -1451,6 +1451,41 @@ test("the router's conversational reply is shown as chat text and carried into t
   assert.equal(gateway.calls.at(-1)?.envelope.recent?.at(-1)?.assistantReply, modelReply);
 });
 
+test("unmapped conversational turns surface Customer 360 pending items and past interactions for continuity", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { client } = f;
+
+  // Create a prior substantive conversation for the default persona (Alice Morgan)
+  const priorChat = await client.conversation();
+  await client.ask(priorChat.id, "Show my retirement accounts.");
+
+  // Start a new conversation and send small talk / unmapped prompt
+  const freshChat = await client.conversation();
+  const { turn } = await client.ask(freshChat.id, "thats nice");
+  assert.equal(turn.experience?.outcome, "reply");
+  assert.deepEqual(turn.experience?.blocks, []);
+  assert.ok(turn.contextualContinuity, "expected contextualContinuity on unmapped conversational reply");
+  assert.match(turn.contextualContinuity.headline, /continue a recent topic.*pending items.*something else/i);
+  assert.ok(
+    turn.contextualContinuity.recentTopics.some((item) => item.conversationId === priorChat.id),
+    `expected prior conversation ${priorChat.id} in recentTopics, got ${JSON.stringify(turn.contextualContinuity.recentTopics)}`,
+  );
+  assert.ok(
+    turn.contextualContinuity.pendingItems.length > 0,
+    "expected verified Customer 360 pending items to be surfaced",
+  );
+  assert.ok(
+    turn.contextualContinuity.somethingElse.length > 0,
+    "expected 'something else' options to be surfaced",
+  );
+
+  // Verify persistence across conversation reload
+  const reloaded = await client.request<ConversationView>(`/api/conversations/${freshChat.id}`);
+  const reloadedTurn = reloaded.turns.find((item) => item.id === turn.id);
+  assert.deepEqual(reloadedTurn?.contextualContinuity, turn.contextualContinuity);
+});
+
 test("retirement is inferred for age and job-transition follow-ups to an established retirement goal", async (t) => {
   const f = await fixture();
   t.after(() => f.close());

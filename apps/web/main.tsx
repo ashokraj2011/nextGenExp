@@ -1132,7 +1132,9 @@ function App() {
       <Chat key={draftKey} adminChat={adminChat} conversation={chat} configuration={configuration} activeProfile={activeProfile}
         pendingActions={pendingActions} fundingExperienceId={fundingExperienceId} pending={pending} section={activeSection} pins={pins} progressHistory={progressHistory}
         domainPack={domainPack}
-        onSelect={setSection} onPreviewFunding={previewFunding}
+        onSelect={setSection}
+        onSelectConversation={(id) => { void exclusive(async () => revealChat(await api.conversation(id))); }}
+        onPreviewFunding={previewFunding}
         onRestore={() => { if (chat) void changeConversation(chat.id, { operation: "restore" }); }}
         onWriteBack={activeProfile ? async (updates) => {
           const { updatedFields } = await api.applyCustomerBindings(activeProfile.personaId, updates);

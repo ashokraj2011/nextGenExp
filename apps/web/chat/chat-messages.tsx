@@ -5,10 +5,16 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import {
-  ArrowUpRight, BookOpenText, Check, ChevronLeft, ChevronRight, Columns2, GraduationCap, House, Layers, ListChecks, MapPin,
+  ArrowUpRight, BookOpenText, Check, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, MapPin,
   PanelRightOpen, Pin, RotateCcw, Sparkles, ThumbsDown, ThumbsUp, X,
 } from "lucide-react";
-import { progressLabels, type NextBestActionCard, type SurfaceArbitrationTrace, type TurnView } from "../../../packages/contracts/api";
+import {
+  progressLabels,
+  type ContextualContinuityCard,
+  type NextBestActionCard,
+  type SurfaceArbitrationTrace,
+  type TurnView,
+} from "../../../packages/contracts/api";
 import { api } from "../api";
 import { TurnRichActions } from "../chat-rich-ux";
 import { SpeakButton } from "../composer-extras";
@@ -281,6 +287,131 @@ export function NbaCompanionCard({ nba, personaId, disabled, arbitratedBySphoton
   );
 }
 
+export function ContextualContinuitySection({
+  continuity,
+  disabled,
+  onRunPrompt,
+  onPreviewFunding,
+  onSelectConversation,
+}: {
+  continuity: ContextualContinuityCard;
+  disabled: boolean;
+  onRunPrompt: (prompt: string) => void;
+  onPreviewFunding: () => void;
+  onSelectConversation?: (conversationId: string) => void;
+}) {
+  const hasRecent = continuity.recentTopics.length > 0;
+  const hasPending = continuity.pendingItems.length > 0;
+  const hasElse = continuity.somethingElse.length > 0;
+  if (!hasRecent && !hasPending && !hasElse) return null;
+
+  return (
+    <section className="content-card contextual-continuity-card" aria-label="Suggested topics and pending items">
+      <div className="continuity-header">
+        <span className="continuity-kicker">
+          <Compass size={13} aria-hidden="true" />
+          Customer 360 &amp; recent context
+        </span>
+        {continuity.customerSummary && (
+          <span className="continuity-profile-pill">{continuity.customerSummary}</span>
+        )}
+      </div>
+      <p className="continuity-headline">{continuity.headline}</p>
+
+      <div className={"continuity-columns" + (hasRecent && hasPending ? " is-two-col" : "")}>
+        {hasRecent && (
+          <div className="continuity-group" aria-label="Recent topics">
+            <div className="continuity-group-title">
+              <Clock size={12} aria-hidden="true" />
+              Continue a recent topic
+            </div>
+            <div className="continuity-list">
+              {continuity.recentTopics.map((item) => (
+                <div key={item.id} className="continuity-row">
+                  <button
+                    type="button"
+                    className="continuity-item-btn"
+                    disabled={disabled}
+                    onClick={() => onRunPrompt(item.prompt)}
+                  >
+                    <span className="continuity-item-main">
+                      <span className="continuity-item-label">{item.label}</span>
+                      {item.detail && <span className="continuity-item-detail">{item.detail}</span>}
+                    </span>
+                    <ArrowUpRight size={14} className="continuity-item-arrow" aria-hidden="true" />
+                  </button>
+                  {item.conversationId && onSelectConversation && (
+                    <button
+                      type="button"
+                      className="continuity-open-thread"
+                      disabled={disabled}
+                      title="Open original conversation thread"
+                      onClick={() => onSelectConversation(item.conversationId!)}
+                    >
+                      Open
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {hasPending && (
+          <div className="continuity-group" aria-label="Pending items">
+            <div className="continuity-group-title">
+              <ListChecks size={12} aria-hidden="true" />
+              Pending items to review
+            </div>
+            <div className="continuity-list">
+              {continuity.pendingItems.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className="continuity-item-btn"
+                  disabled={disabled}
+                  onClick={() => {
+                    if (item.actionKind === "preview_funding") onPreviewFunding();
+                    else onRunPrompt(item.prompt);
+                  }}
+                >
+                  <span className="continuity-item-main">
+                    <span className="continuity-item-top">
+                      <span className="continuity-item-label">{item.label}</span>
+                      {item.badge && <span className="continuity-badge">{item.badge}</span>}
+                    </span>
+                    {item.detail && <span className="continuity-item-detail">{item.detail}</span>}
+                  </span>
+                  <ArrowUpRight size={14} className="continuity-item-arrow" aria-hidden="true" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {hasElse && (
+        <div className="continuity-else">
+          <span className="continuity-else-label">Looking for something else?</span>
+          <div className="continuity-else-chips">
+            {continuity.somethingElse.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="continuity-chip"
+                disabled={disabled}
+                onClick={() => onRunPrompt(item.prompt)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function SurfaceArbitrationDrawer({ trace, dismissedNbaId }: {
   trace: SurfaceArbitrationTrace;
   dismissedNbaId?: string;
@@ -360,7 +491,7 @@ export function AssistantMessage() {
   const turn = useAuiState((state) => state.message.metadata.custom?.turn as TurnView | undefined);
   const {
     latest, pending, adminChat, activeProfile, progressHistory, expertiseMode, pinnedTurnId, pinnedMenuTurnIds,
-    pinCanvas, clipToMenu, branchTurn, retry, feedback, followTurn, runPrompt, previewFunding,
+    pinCanvas, clipToMenu, branchTurn, retry, feedback, followTurn, runPrompt, previewFunding, selectConversation,
   } = useContext(ConversationControls);
   const element = useRef<HTMLDivElement>(null);
   const [arrivedLive] = useState(turn?.status === "working");
@@ -389,6 +520,15 @@ export function AssistantMessage() {
       onRunPrompt={runPrompt}
       onPreviewFunding={previewFunding}
       onDismissed={(id) => setDismissedNbaId(id)}
+    />
+  );
+  const continuityCard = !adminChat && turn.status === "completed" && turn.contextualContinuity && (
+    <ContextualContinuitySection
+      continuity={turn.contextualContinuity}
+      disabled={pending}
+      onRunPrompt={runPrompt}
+      onPreviewFunding={previewFunding}
+      onSelectConversation={selectConversation}
     />
   );
 
@@ -438,6 +578,7 @@ export function AssistantMessage() {
           </LiveReplyContext.Provider>
           {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
           {!recommendation && companion}
+          {continuityCard}
 
           {turn.status === "completed" && latest?.id === turn.id && <span className="sr-only" role="status">Response ready.</span>}
           {(turn.status === "failed" || turn.status === "cancelled") && latest?.id === turn.id && (

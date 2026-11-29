@@ -77,6 +77,7 @@ import { principalFor, type Runtime } from "./runtime";
 import { PznChatHistory, resolveClarificationReply } from "./chat-history";
 import { collectCrossThreadStatus, isThreadStatusPrompt, runThreadStatusHarness } from "./thread-status";
 import { CustomerGoalStore, isGoalSetupPrompt } from "./goal-store";
+import { buildContextualContinuity } from "./contextual-continuity";
 import { buildHardshipSupportCanvas, isHardshipLifeEvent, isStandaloneHardshipPrompt } from "./response-personalizer";
 import { handleAttachedDocumentTurn } from "./domains/document-action-handler";
 import { runEmpathyAssessmentPipeline } from "./domains/empathy-pipeline";
@@ -1148,6 +1149,24 @@ export class ExperienceService {
           if (semanticRoute.capabilityId === "verified_experience" && showSavedWidget()) return;
           const example = capabilities.find((flow) => flow.examples.length)?.examples[0];
           const reply = `You're in ${getDomainPack(domain).label}. This request is outside its available chat flows.` + (example ? ` Try asking “${example}”.` : "");
+          const conv = this.store.conversation(initial.scope.conversationId, initial.scope.principalId);
+          const continuity = buildContextualContinuity({
+            conversation: conv,
+            currentTurnId: id,
+            principalId: initial.scope.principalId,
+            operatorName: initial.operatorName,
+            fundingStatus: "funded",
+            now: this.now(),
+            store: this.store,
+            approvalStore: domainTools?.approvalStore,
+            goalStore: domainTools?.goalStore,
+            opsStore: domainTools?.opsStore,
+            salesStore: domainTools?.salesStore,
+          });
+          this.store.update(id, (row) => {
+            row.public.actionMode = "plain_chat";
+            if (continuity) row.public.contextualContinuity = continuity;
+          });
           this.store.finish(id, { type: "completed", result: compileChatReply(reply, "reply", this.now() + DECISION_TTL) }, this.now());
           return;
         }
@@ -1432,13 +1451,49 @@ export class ExperienceService {
             ? proposal.replyText
             : formatUnsupportedReply(initial.public.message);
           const result = compileChatReply(text, proposal.status, now);
+          const continuity = buildContextualContinuity({
+            conversation,
+            currentTurnId: id,
+            principalId: initial.scope.principalId,
+            operatorName: initial.operatorName,
+            fundingStatus: effectiveFundingForRoute,
+            now,
+            store: this.store,
+            customerLookup: routeLookup,
+            approvalStore: domainTools?.approvalStore,
+            goalStore: domainTools?.goalStore,
+            opsStore: domainTools?.opsStore,
+            salesStore: domainTools?.salesStore,
+          });
           this.store.update(id, (row) => {
             row.public.actionMode = proposal.status === "reply" ? "plain_chat" : "clarify";
+            if (continuity) row.public.contextualContinuity = continuity;
           });
           this.store.finish(id, { type: "completed", result }, now);
           return;
         }
         if (proposal.status === "clarify") {
+          if (!proposal.possibleIntentId) {
+            const continuity = buildContextualContinuity({
+              conversation,
+              currentTurnId: id,
+              principalId: initial.scope.principalId,
+              operatorName: initial.operatorName,
+              fundingStatus: effectiveFundingForRoute,
+              now: this.now(),
+              store: this.store,
+              customerLookup: routeLookup,
+              approvalStore: domainTools?.approvalStore,
+              goalStore: domainTools?.goalStore,
+              opsStore: domainTools?.opsStore,
+              salesStore: domainTools?.salesStore,
+            });
+            if (continuity) {
+              this.store.update(id, (row) => {
+                row.public.contextualContinuity = continuity;
+              });
+            }
+          }
           done(proposal.status, proposal.status, proposal.clarificationQuestion);
           return;
         }

@@ -32,6 +32,7 @@ export type ConversationOperations = {
   feedback: (turnId: string, experienceId: string, value: "helpful" | "unhelpful") => void;
   runPrompt: (prompt: string) => void;
   previewFunding: () => void;
+  selectConversation?: (conversationId: string) => void;
 };
 
 export const ConversationControls = createContext<ConversationOperations>({

@@ -43,6 +43,7 @@ export type ChatProps = {
   progressHistory: Record<string, Progress[]>;
   domainPack: DomainPack;
   onSelect: (section: WorkspaceSection) => void;
+  onSelectConversation?: (conversationId: string) => void;
   onPreviewFunding: (source?: typeof pendingActionsContext) => void;
   onRestore: () => void;
   onWriteBack?: (updates: Record<string, string>) => Promise<string[]>;
@@ -81,7 +82,7 @@ const noTurns: TurnView[] = [];
 
 export function Chat({
   adminChat, conversation, configuration, activeProfile, pendingActions, fundingExperienceId, pending, draft, onDraft, onSend, onStop, onRetry,
-  onBranch, onFollowUp, onFeedback, notice, section, pins, progressHistory, domainPack, onSelect, onPreviewFunding,
+  onBranch, onFollowUp, onFeedback, notice, section, pins, progressHistory, domainPack, onSelect, onSelectConversation, onPreviewFunding,
   onRestore, onWriteBack, activeHandoff, onStartHandoff, onDismissHandoff, onOpenMemory, expertiseMode, futuresOpen,
   onToggleFutures, watchcards, onWatchcardsChange, watchCreatorOpen, onToggleWatchCreator, onOpenDelegate,
   pinnedCards = [], activePinnedCard, refreshingCardId, onClipToMenu, onOpenPinnedCard, onRefreshPinnedCard, onUnpinCard, onClosePinnedCard, onOpenSketch,
@@ -232,7 +233,7 @@ export function Chat({
   };
 
   const nextSuggestions = useMemo(() => {
-    if (adminChat || latest?.nextBestAction || latest?.experience?.actions.length) return [];
+    if (adminChat || latest?.nextBestAction || latest?.contextualContinuity || latest?.experience?.actions.length) return [];
     if (domainPack.id !== "wealth") return domainPack.quickPrompts;
     return computeNextSuggestions(latest, activeProfile, configuration?.intentPrompts, fundingComplete);
   }, [adminChat, latest, activeProfile, configuration?.intentPrompts, domainPack, fundingComplete]);
@@ -270,6 +271,7 @@ export function Chat({
         branchTurn: onBranch, retry: onRetry, feedback: onFeedback, followTurn,
         runPrompt: (prompt) => void onSend(prompt),
         previewFunding: () => onPreviewFunding(pendingActionsContext),
+        selectConversation: onSelectConversation,
       }}>
         <ExperienceDataUI />
         <div className="chat-split-shell">

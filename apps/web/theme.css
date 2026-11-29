@@ -416,8 +416,23 @@
 }
 
 :root[data-theme="dark"] .editorial-thread .nba-companion-card,
+:root[data-theme="dark"] .editorial-thread .contextual-continuity-card,
 :root[data-theme="dark"] .suggested-next-step {
   background: linear-gradient(180deg, #16261a 0%, #161c18 100%);
+  border-color: var(--teal-border);
+}
+
+:root[data-theme="dark"] .continuity-item-btn,
+:root[data-theme="dark"] .continuity-chip,
+:root[data-theme="dark"] .continuity-open-thread {
+  background: #19221c;
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+
+:root[data-theme="dark"] .continuity-item-btn:hover:not(:disabled),
+:root[data-theme="dark"] .continuity-chip:hover:not(:disabled) {
+  background: var(--teal-pale);
   border-color: var(--teal-border);
 }
 
