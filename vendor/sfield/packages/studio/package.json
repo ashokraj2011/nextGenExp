@@ -26,11 +26,6 @@
     "hitl",
     "mcp"
   ],
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/ashokraj2011/nextGenExp.git",
-    "directory": "vendor/sfield/packages/studio"
-  },
   "publishConfig": {
     "access": "public"
   },

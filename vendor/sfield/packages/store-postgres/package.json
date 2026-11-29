@@ -25,11 +25,6 @@
     "persistence",
     "ai-agents"
   ],
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/ashokraj2011/nextGenExp.git",
-    "directory": "vendor/sfield/packages/store-postgres"
-  },
   "publishConfig": {
     "access": "public"
   },

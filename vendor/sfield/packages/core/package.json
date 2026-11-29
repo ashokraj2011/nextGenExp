@@ -28,11 +28,6 @@
     "anthropic",
     "openai"
   ],
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/ashokraj2011/nextGenExp.git",
-    "directory": "vendor/sfield/packages/core"
-  },
   "publishConfig": {
     "access": "public"
   },

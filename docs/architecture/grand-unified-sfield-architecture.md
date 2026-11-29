@@ -79,7 +79,7 @@ flowchart TB
 
 ## 2. Live End-to-End Interaction Flow: Alice's Funding Action (Built & Tested Today)
 
-In `wealth.portfolio` ([capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts#L148)), **Portfolio cash (`cashCents`)** is a **read-only fact** read from `portfolio.snapshot.read@1.0.0`, while **Transfer amount (`transferAmountCents` → `amountCents`)** is a **separate action input** to `funding.transfer.execute@1.0.0`. In the local Wealth handler ([capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts#L1021)), approving the transfer records the approval, run ID, and local audit entry — an external funding-system settlement receipt is what would establish that money actually moved.
+In `wealth.portfolio` ([capability-lineage.ts](../../apps/server/capability-lineage.ts#L148)), **Portfolio cash (`cashCents`)** is a **read-only fact** read from `portfolio.snapshot.read@1.0.0`, while **Transfer amount (`transferAmountCents` → `amountCents`)** is a **separate action input** to `funding.transfer.execute@1.0.0`. In the local Wealth handler ([capability-lineage.ts](../../apps/server/capability-lineage.ts#L1021)), approving the transfer records the approval, run ID, and local audit entry — an external funding-system settlement receipt is what would establish that money actually moved.
 
 ```mermaid
 sequenceDiagram
@@ -119,18 +119,18 @@ sequenceDiagram
 
 ### Enforced Conservation Laws (Live in Code Today)
 
-- **Conservation of Truth**: `sphoton` cards bind to verified `sfield` / `smass` results (`reuseVerifiedTurnResult`); drifted or missing bindings resolve to `unavailable` on compilation ([compiler.ts](file:///Users/ashokraj/Downloads/NextGen/packages/sphoton/compiler.ts#L189)) rather than invented numbers.
+- **Conservation of Truth**: `sphoton` cards bind to verified `sfield` / `smass` results (`reuseVerifiedTurnResult`); drifted or missing bindings resolve to `unavailable` on compilation ([compiler.ts](../../packages/sphoton/compiler.ts#L189)) rather than invented numbers.
 - **Conservation of Authority**: Under `authMode = "enforced"`, Plane B (`customer_idp`) receives `403 rbac_forbidden` on `/admin/*`, Vault APIs, and `approvals:decide`; dual-control writes reject self-approval; `authMode = "poc_demo"` cleanly disables checks for demos (`NODE_ENV=production` locks out `poc_demo` unless `PZN_ALLOW_POC_DEMO=true`).
 - **Rollback & Vault-Scoped Secret Handling**:
-  - **Rollback** ([system-config-store.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-config-store.ts#L301)): SQLite `rollback()` restores a target configuration entity's prior payload as a **new monotonic revision** in `system_entities` / `system_entity_revisions`, after which the runtime reloads its in-memory stores (`reloadAllControlPlaneStores`).
-  - **Vault-Scoped Secrets**: `SecretVault` ([secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts)) stores credentials encrypted (`AES-256-GCM`) in `system_secrets` separately from `system_entities`, while `exportTenantBundle()` copies `system_entities` payloads verbatim. Consequently, **credentials stored through the Secret Vault and referenced by ID (`secret://vault/<key>`)** are never written in plaintext into exported bundles.
+  - **Rollback** ([system-config-store.ts](../../apps/server/system-config-store.ts#L301)): SQLite `rollback()` restores a target configuration entity's prior payload as a **new monotonic revision** in `system_entities` / `system_entity_revisions`, after which the runtime reloads its in-memory stores (`reloadAllControlPlaneStores`).
+  - **Vault-Scoped Secrets**: `SecretVault` ([secret-vault.ts](../../apps/server/secret-vault.ts)) stores credentials encrypted (`AES-256-GCM`) in `system_secrets` separately from `system_entities`, while `exportTenantBundle()` copies `system_entities` payloads verbatim. Consequently, **credentials stored through the Secret Vault and referenced by ID (`secret://vault/<key>`)** are never written in plaintext into exported bundles.
 
 ---
 
 # PART II — PROPOSED ARCHITECTURE (NOT YET BUILT)
 
 > [!WARNING]
-> **Proposed / Not Yet Implemented:** Everything in Part II is architectural design for upcoming phases. None of the active-card invalidation, `sfield.self.*` tension loops, mandatory config-change approval gates, external OIDC JWKS handshakes, Postgres RLS runtime wiring, or KMS adapters below exist in code yet (only a small UX-proposal seed exists in [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts)).
+> **Proposed / Not Yet Implemented:** Everything in Part II is architectural design for upcoming phases. None of the active-card invalidation, `sfield.self.*` tension loops, mandatory config-change approval gates, external OIDC JWKS handshakes, Postgres RLS runtime wiring, or KMS adapters below exist in code yet (only a small UX-proposal seed exists in [ux-evolution.ts](../../apps/server/ux-evolution.ts)).
 
 ## Acceptance Test for "Self-Aware" *(Proposed Target Behavior)*
 
@@ -138,7 +138,7 @@ sequenceDiagram
 > **Concrete Falsifiable Acceptance Test:**
 > Alice has a Portfolio card **already open** in Customer Chat showing **\$12,500** (`cashCents`) and the CTA **Explore investing options** (eligible because cash ≥ \$10,000). While her card is open, the upstream portfolio tool retires its `cashCents` field.
 >
-> - **What happens today** ([compiler.ts](file:///Users/ashokraj/Downloads/NextGen/packages/sphoton/compiler.ts#L189)): `sphoton` detects that contract mismatch only when it *next compiles* the card.
+> - **What happens today** ([compiler.ts](../../packages/sphoton/compiler.ts#L189)): `sphoton` detects that contract mismatch only when it *next compiles* the card.
 > - **What the proposed self-aware runtime must do**:
 >   1. **Active-Card Detection & Withdrawal**: Immediately locate Alice's *already-open* card bound to the retired `cashCents` path, push a live invalidation withdrawing the affected figure (**\$12,500**) and dependent action (**Explore investing options**), and **reject any click** on the stale button server-side.
 >   2. **Governed Self-Heal Proposal**: Draft a replacement `smass` mapping (e.g., mapping to the replacement field) and route it to the domain owner for approval.
@@ -153,10 +153,10 @@ sequenceDiagram
 2. **Automated Field Tension Sensors *(Proposed)***:
    - **Drift Tension**: Upstream API schema changes breaking a contract fingerprint → push live invalidation to already-open `sphoton` cards, reject stale signed actions, and draft a migrated `smass` mapping.
    - **Data Tension**: Repeated multi-tool fallbacks or unmet attribute questions → draft a new `smass` virtual model / derived formula.
-   - **UX Tension**: Repeated ad-hoc dynamic charts or edit patterns (expanding [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts)) → crystallize a verified `sphoton` layout.
+   - **UX Tension**: Repeated ad-hoc dynamic charts or edit patterns (expanding [ux-evolution.ts](../../apps/server/ux-evolution.ts)) → crystallize a verified `sphoton` layout.
    - **Governance Tension**: Chronic SLA escalations or rubber-stamp approvals → propose tuning `approval_resolver` thresholds or backup approvers.
 3. **Mandatory Approval Gate for All Self-Generated & Admin Config Changes *(Proposed)***:
-   - Validation, approvals, and revision history exist individually today, **but connecting them into a mandatory gate for every config change is proposed** — for example, today [system-copilot.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-copilot.ts#L209) publishes a custom `approval_resolver` rule directly via `systemConfig.upsert(...)` without requiring approval first.
+   - Validation, approvals, and revision history exist individually today, **but connecting them into a mandatory gate for every config change is proposed** — for example, today [system-copilot.ts](../../apps/server/system-copilot.ts#L209) publishes a custom `approval_resolver` rule directly via `systemConfig.upsert(...)` without requiring approval first.
 
 ```mermaid
 flowchart LR
@@ -204,7 +204,7 @@ flowchart LR
 
 ## Track B — Live Pinned-Screen Freshness & Hybrid Coalesced Polling *(Proposed)*
 
-- **What works today** ([pinned-cards-live.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/pinned-cards-live.ts), [http.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/http.ts#L1395)): Pinned cards record their inferred `sfield` tool refs and refresh **on demand** (`GET /api/pinned-cards?live=1` or `POST /api/pinned-cards/:id/refresh`). Open pinned screens do not auto-refresh or withdraw stale CTAs while idle.
+- **What works today** ([pinned-cards-live.ts](../../apps/server/pinned-cards-live.ts), [http.ts](../../apps/server/http.ts#L1395)): Pinned cards record their inferred `sfield` tool refs and refresh **on demand** (`GET /api/pinned-cards?live=1` or `POST /api/pinned-cards/:id/refresh`). Open pinned screens do not auto-refresh or withdraw stale CTAs while idle.
 - **Proposed 3-Tier Freshness Model (over one SSE stream per active pinned screen)**:
   1. **Tier 1 — Event-Driven Push (0 Polling)**: Internal `UPDATE` executions, approval completions, schema drift events, and external webhooks/CDC look up active subscribers keyed by `(tenantId, toolRef, MID / recordId)` and push instant `withdraw` or `update` SSE frames.
   2. **Tier 2 — Server-Coalesced TTL Polling (for legacy/cURL APIs without webhooks)**: Each `smass` model / `task_contract` declares `refreshMode` (`push_only | poll_when_visible | on_demand`) and `ttlSeconds`. The client pauses its SSE subscription when `document.visibilityState === "hidden"`. On the server, one shared poller deduplicates reads by `(tenantId, toolRef, MID / recordId)` (bounding load to at most `1 / ttlSeconds` regardless of open tabs), hashes the materialized result (`sha256`), and pushes an SSE frame **only when the data digest or rule eligibility changes**.
@@ -221,10 +221,10 @@ flowchart LR
 
 | Capability | Current State (Built Today) | Proposed Production Target (Not Yet Built) |
 |---|---|---|
-| **Identity Verification** | Local HS256 signed JWTs + Dual-Plane IdP config & live simulator ([identity-rbac.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/identity-rbac.ts)) | Live external OIDC/JWKS & SAML verification against Okta, Entra ID, Ping, Auth0, and Cognito |
+| **Identity Verification** | Local HS256 signed JWTs + Dual-Plane IdP config & live simulator ([identity-rbac.ts](../../apps/server/identity-rbac.ts)) | Live external OIDC/JWKS & SAML verification against Okta, Entra ID, Ping, Auth0, and Cognito |
 | **Control-Plane Database** | SQLite `app.sqlite` (`system_entities`, `system_entity_revisions`, `system_secrets`) with Postgres-compatible DDL | Production PostgreSQL adapter with database-enforced `tenant_id` Row-Level Security (RLS) |
-| **Secret Vault Master Key** | Local AES-256-GCM with `PZN_VAULT_MASTER_KEY` env / `0600` local key file ([secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts)) | Pluggable AWS KMS, HashiCorp Vault, GCP Secret Manager, and Azure Key Vault providers |
-| **Wealth Funding Execution** | Local handler records approval, run ID, and write audit ([capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts#L1021)) | External core-banking / transfer rail returning cryptographic settlement receipt confirming funds movement |
+| **Secret Vault Master Key** | Local AES-256-GCM with `PZN_VAULT_MASTER_KEY` env / `0600` local key file ([secret-vault.ts](../../apps/server/secret-vault.ts)) | Pluggable AWS KMS, HashiCorp Vault, GCP Secret Manager, and Azure Key Vault providers |
+| **Wealth Funding Execution** | Local handler records approval, run ID, and write audit ([capability-lineage.ts](../../apps/server/capability-lineage.ts#L1021)) | External core-banking / transfer rail returning cryptographic settlement receipt confirming funds movement |
 | **Approver Resolution** | Mockable `approval.resolver.resolve@1.0.0` + custom threshold rules in `system_entities` | Live HRIS / Directory / Org-Chart tool adapter (Workday, Okta Org, ServiceNow CMDB) |
 | **Multi-Instance Scale & CI/CD** | Single-process SSE `EventEmitter` + manual bundle export/import | Redis / Postgres pub-sub for horizontal SSE fan-out, distributed rate limiting, and GitOps PR bundle diff + mandatory eval gates |
 
@@ -236,18 +236,18 @@ Legend: **Built & Verified** = live in code & covered by `194/194` tests · **Lo
 
 | Capability | Status | Codebase Reference |
 |---|---|---|
-| `sfield` Runtime, Budgets, PII Firewall, MCP Server, A2A Card | **Built & Verified** | [runtime.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/runtime.ts), [cep-mcp-server.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/cep-mcp-server.ts) |
-| cURL & Sample JSON API Importer + `SELECT`/`UPDATE` Task Contracts | **Built & Verified** | [integration-curl.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/integration-curl.ts), [integration-tasks.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/integration-tasks.ts) |
-| `smass` Virtual Data Models (Flatten, 1:N Unnest, Zero-`eval` AST, `WHERE` Rollups, Drift) | **Built & Verified** | [registry.ts](file:///Users/ashokraj/Downloads/NextGen/packages/smass/registry.ts), [sphoton-catalog.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/sphoton-catalog.ts) |
-| `sphoton` Compile-Time Contract Compatibility Check (`incompatible_contract`) | **Built & Verified** | [compiler.ts](file:///Users/ashokraj/Downloads/NextGen/packages/sphoton/compiler.ts#L189) |
-| `UX → Data Model → Tools` Lineage & Dynamic UI LLM Mutability Prompt | **Built & Verified** | [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts), [ui-layout-generator.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ui-layout-generator.ts) |
-| Customer Chat Inline Action Controls + Live SSE Approval Status | **Built & Verified** | [inline-governed-edit.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/inline-governed-edit.tsx), [surface.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/surface.tsx) |
-| Pinned Live Cards (Pull-on-Demand Refresh via `sfield` Tool Refs) | **Built & Verified** | [pinned-cards-live.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/pinned-cards-live.ts), [http.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/http.ts#L1395) |
-| Unified `system` DB Schema, New-Revision Rollback + Store Reload, SHA-256 Bundles, Compound Copilot | **Built & Verified** | [system-config-store.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-config-store.ts#L301), [system-copilot.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-copilot.ts) |
-| Approver Resolver Tool, HMAC-Signed Callbacks, SLA Escalation, Local Wealth Audit Handler | **Local / Mockable** | [approval-dispatcher.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/approval-dispatcher.ts), [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts#L1021) |
-| Dual-Plane Identity (`workforce_sso` + `customer_idp`), RBAC, 1-Click POC Switch | **Local / Mockable** | [identity-rbac.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/identity-rbac.ts), [identity-vault-studio.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/identity-vault-studio.tsx) |
-| AES-256-GCM Secret Vault (for credentials stored via Vault & referenced by `secret://vault/<key>`) | **Local / Mockable** | [secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts) |
-| UX Evolution Proposal Scanner (UX-only seed) | **Built (Seed Only)** | [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts) |
+| `sfield` Runtime, Budgets, PII Firewall, MCP Server, A2A Card | **Built & Verified** | [runtime.ts](../../apps/server/runtime.ts), [cep-mcp-server.ts](../../apps/server/cep-mcp-server.ts) |
+| cURL & Sample JSON API Importer + `SELECT`/`UPDATE` Task Contracts | **Built & Verified** | [integration-curl.ts](../../apps/server/integration-curl.ts), [integration-tasks.ts](../../apps/server/integration-tasks.ts) |
+| `smass` Virtual Data Models (Flatten, 1:N Unnest, Zero-`eval` AST, `WHERE` Rollups, Drift) | **Built & Verified** | [registry.ts](../../packages/smass/registry.ts), [sphoton-catalog.ts](../../apps/server/sphoton-catalog.ts) |
+| `sphoton` Compile-Time Contract Compatibility Check (`incompatible_contract`) | **Built & Verified** | [compiler.ts](../../packages/sphoton/compiler.ts#L189) |
+| `UX → Data Model → Tools` Lineage & Dynamic UI LLM Mutability Prompt | **Built & Verified** | [capability-lineage.ts](../../apps/server/capability-lineage.ts), [ui-layout-generator.ts](../../apps/server/ui-layout-generator.ts) |
+| Customer Chat Inline Action Controls + Live SSE Approval Status | **Built & Verified** | [inline-governed-edit.tsx](../../apps/web/inline-governed-edit.tsx), [surface.tsx](../../apps/web/surface.tsx) |
+| Pinned Live Cards (Pull-on-Demand Refresh via `sfield` Tool Refs) | **Built & Verified** | [pinned-cards-live.ts](../../apps/server/pinned-cards-live.ts), [http.ts](../../apps/server/http.ts#L1395) |
+| Unified `system` DB Schema, New-Revision Rollback + Store Reload, SHA-256 Bundles, Compound Copilot | **Built & Verified** | [system-config-store.ts](../../apps/server/system-config-store.ts#L301), [system-copilot.ts](../../apps/server/system-copilot.ts) |
+| Approver Resolver Tool, HMAC-Signed Callbacks, SLA Escalation, Local Wealth Audit Handler | **Local / Mockable** | [approval-dispatcher.ts](../../apps/server/approval-dispatcher.ts), [capability-lineage.ts](../../apps/server/capability-lineage.ts#L1021) |
+| Dual-Plane Identity (`workforce_sso` + `customer_idp`), RBAC, 1-Click POC Switch | **Local / Mockable** | [identity-rbac.ts](../../apps/server/identity-rbac.ts), [identity-vault-studio.tsx](../../apps/web/identity-vault-studio.tsx) |
+| AES-256-GCM Secret Vault (for credentials stored via Vault & referenced by `secret://vault/<key>`) | **Local / Mockable** | [secret-vault.ts](../../apps/server/secret-vault.ts) |
+| UX Evolution Proposal Scanner (UX-only seed) | **Built (Seed Only)** | [ux-evolution.ts](../../apps/server/ux-evolution.ts) |
 | Active Open-Card Withdrawal & Live Re-Evaluation on Schema Drift (Self-Aware Acceptance Test) | **Proposed** | Not yet implemented |
 | Hybrid Pinned-Screen SSE Push + Visibility-Aware Server-Coalesced TTL Polling + `409 stale_surface` Guard | **Proposed** | Not yet implemented |
 | `sfield.self.*` Homoiconic Self-Models, Tension Engine, & Mandatory Config Approval Gate | **Proposed** | Not yet implemented |
