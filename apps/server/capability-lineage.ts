@@ -147,8 +147,8 @@ const BUILTIN_UPDATE_CAPABILITIES: BuiltinUpdateCapability[] = [
     },
     updatableFields: [
       {
-        fieldKey: "cashCents",
-        label: "Funding Transfer Amount",
+        fieldKey: "transferAmountCents",
+        label: "Transfer Amount (Funding Action Input)",
         type: "integer",
         inputField: "amountCents",
         requiresApproval: true,
@@ -1032,9 +1032,12 @@ function applyActualDomainMutation(input: {
   responsePreview: string;
 } {
   const sfieldRunId = `run_upd_${randomUUID().replaceAll("-", "").slice(0, 14)}`;
-  let summary = `Executed ${input.toolRef} (${input.action}) on ${input.recordId}.`;
+  let summary = input.domainId === "wealth"
+    ? `Approved and recorded locally for ${input.toolRef} (${input.action}) on ${input.recordId}. External funding-system receipt required to confirm funds moved.`
+    : `Executed ${input.toolRef} (${input.action}) on ${input.recordId}.`;
   let previewObj: Record<string, unknown> = {
     ok: true,
+    recordedLocally: input.domainId === "wealth",
     toolRef: input.toolRef,
     recordId: input.recordId,
     action: input.action,

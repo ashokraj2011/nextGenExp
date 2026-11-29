@@ -134,7 +134,7 @@ export function InlineGovernedEditBar({
         toolRef: activeField.updateToolRef,
         entityId: entry.modelId,
         recordId,
-        action: activeField.key === "cashCents" ? "funding_transfer" : "update",
+        action: activeField.key === "transferAmountCents" ? "funding_transfer" : "update",
         payload: {
           [inputKey]: valueToSend,
           ...(reason.trim() ? { note: reason.trim() } : {}),

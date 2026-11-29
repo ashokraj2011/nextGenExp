@@ -1471,7 +1471,8 @@ test("end-to-end #1 + #3 + #4: compound System Config Copilot approval rules, Cu
   }>("/api/chat-capabilities?domain=wealth");
   assert.equal(caps.domainId, "wealth");
   const portfolioCap = caps.entries.find((e) => e.modelId === "wealth.portfolio");
-  assert.ok(portfolioCap?.fields.some((f) => f.key === "cashCents" && f.access === "updatable"));
+  assert.ok(portfolioCap?.fields.some((f) => f.key === "cashCents" && f.access === "read_only"));
+  assert.ok(portfolioCap?.fields.some((f) => f.key === "transferAmountCents" && f.access === "updatable"));
   assert.ok(portfolioCap?.fields.some((f) => f.key === "totalCents" && f.access === "read_only"));
 
   // #1 + #4: Customer submits inline edit for $6,000 (below old $10k built-in threshold, ABOVE new $5k custom rule!)
