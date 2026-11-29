@@ -24,6 +24,7 @@ import type {
 } from "../../packages/contracts/system-config";
 import { api, toolSetupErrorMessage } from "./api";
 import { ApprovalLoopCard, CapabilityLineageSummaryCard } from "./capability-lineage-studio";
+import { IdentitySecuritySummaryCard } from "./identity-vault-studio";
 
 type ChatMsg = {
   id: string;
@@ -39,6 +40,7 @@ const QUICK_PROMPTS = [
   { label: "System catalog", prompt: "Show system catalog", Icon: HardDrive },
   { label: "UX → Model → Tools", prompt: "Show UX to data model to tools lineage", Icon: GitMerge },
   { label: "Approval loop", prompt: "Show approval loop", Icon: ShieldAlert },
+  { label: "Identity & Vault", prompt: "Show identity and vault", Icon: ShieldCheck },
   { label: "System DB schema", prompt: "Show system DB schema", Icon: Database },
   { label: "Health & drift", prompt: "Show health & drift", Icon: ShieldCheck },
   { label: "Recent revisions", prompt: "Show recent revisions", Icon: History },
@@ -54,6 +56,10 @@ const KIND_LABELS: Record<SystemConfigKind, string> = {
   task_contract: "Task Contracts",
   mcp_exposure: "MCP Exposure",
   approval_resolver: "Approval Resolvers",
+  identity_provider: "Identity Providers",
+  rbac_policy: "RBAC Policy",
+  auth_mode: "Auth Mode",
+  secret_ref: "Vault Secret Refs",
 };
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
@@ -664,6 +670,9 @@ export function SystemConfigStudio() {
                     approvals={card.approvals}
                   />
                 );
+              }
+              if (card.kind === "identity_security") {
+                return <IdentitySecuritySummaryCard key={idx} security={card.security} />;
               }
               return null;
             })}

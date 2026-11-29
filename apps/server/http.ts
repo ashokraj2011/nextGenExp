@@ -104,7 +104,9 @@ import { recommendationArbitrateToolRef } from "../../packages/contracts/recomme
 import { checkGatewayCapacity, connectorInvokeToolRef, domainWriteToolRef, Runtime, sfieldNamespace } from "./runtime";
 import { WidgetLibraryStore } from "./widget-library";
 import { SelfServicePznStore } from "./self-service-pzn-store";
-import { IntegrationTaskError, IntegrationTaskService, IntegrationTaskStore } from "./integration-tasks";
+import { IntegrationTaskError, IntegrationTaskService, IntegrationTaskStore, setIntegrationSecretResolver } from "./integration-tasks";
+import { SecretVault } from "./secret-vault";
+import { IdentityRbacService } from "./identity-rbac";
 import { createDemoMcpServer } from "./integration-mcp";
 import { draftValidateRequestSchema, integrationCopilotRequestSchema, integrationMcpDiscoverRequestSchema, runTaskRequestSchema } from "../../packages/contracts/integration-task";
 import { runIntegrationCopilot } from "./integration-copilot";
@@ -278,6 +280,9 @@ export async function startApp(options: Options) {
   );
   const store = new Store(join(options.dataDir, "app.sqlite"));
   const systemConfig = new SystemConfigStore(store.database, serverTenantId);
+  const secretVault = new SecretVault(store.database, serverTenantId, options.dataDir, systemConfig);
+  const identityRbac = new IdentityRbacService(systemConfig, secretVault);
+  setIntegrationSecretResolver((ref) => secretVault.resolveString(ref));
   const integrationTasks = new IntegrationTaskStore(options.dataDir, systemConfig);
   const profileStore = new CustomerProfileStore(options.dataDir);
   setActiveCustomerProfileStore(profileStore);
@@ -863,7 +868,11 @@ export async function startApp(options: Options) {
     const { pathname } = url;
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
-    const operator = inspectorEnabled ? identifyOperator(req, res) ?? localOperator : undefined;
+    const identityAuth = identityRbac.authenticateRequest(req);
+    const ssoWorkforceOperator = identityAuth.ok && identityAuth.principal.plane === "workforce_sso"
+      ? identityAuth.principal.displayName
+      : undefined;
+    const operator = inspectorEnabled ? (identifyOperator(req, res) ?? ssoWorkforceOperator ?? localOperator) : undefined;
     const requireOperator = () => {
       if (!inspectorEnabled) throw new ApiError(404, "not_found", "This page is unavailable.");
       if (!operator) {
@@ -1006,12 +1015,26 @@ export async function startApp(options: Options) {
       || (resource === "integrations" && id !== "demo-mcp" && id !== "callbacks")
       || (resource === "proactive" && id === "trigger");
     if (internalApi) {
-      const actor = requireOperator();
-      const domainAdmin = resource === "admin" && (isExperienceRegistryEndpoint(id) || ["routing-flows", "ui-layouts", "ui-binding-catalog", "domain-models", "domain-models-status", "domain-models-delete", "domain-models-test", "domain-models-relation", "domain-models-relation-delete", "ui-layout-preview", "ui-layout-test", "ui-layout-generate", "widgets", "widget-generate",
-        "customers", "bootstrap", "conversations", "logs", "inspector", "tools", "ccre-rules", "treatment-preview", "treatment-runs"].includes(id));
-      const domainApproval = resource === "approvals" && id !== "policy";
-      const domainApi = domainAdmin || domainApproval || ["debug", "ops", "ops-incidents", "sales", "sales-deals"].includes(resource);
-      if (!domainApi && !membership.isTenantAdmin(actor)) throw new ApiError(403, "tenant_admin_required", "This setting requires a tenant administrator.");
+      // Dual-plane Enterprise SSO / RBAC enforcement when authMode === "enforced" (bypassed completely in "poc_demo" mode!)
+      if (!identityRbac.isPocDemoMode() && !(resource === "admin" && id === "identity-mode")) {
+        const requiredPerm =
+          resource === "admin" && (id === "identity-security" || id === "identity-provider" || id === "rbac-policy" || id === "vault-secrets" || id === "vault-secrets-delete")
+            ? "admin:identity_vault" as const
+            : resource === "admin" && (id === "capability-approval-decide" || id === "capability-approval-escalate")
+              ? "approvals:decide" as const
+              : resource === "admin" && (id === "domain-models" || id === "domain-models-status" || id === "domain-models-delete")
+                ? "admin:models_write" as const
+                : "admin:system_config" as const;
+        const check = identityRbac.authorize(identityAuth.ok ? identityAuth.principal : null, requiredPerm);
+        if (!check.allowed) throw new ApiError(check.status, check.code, check.reason);
+      } else {
+        const actor = requireOperator();
+        const domainAdmin = resource === "admin" && (isExperienceRegistryEndpoint(id) || ["routing-flows", "ui-layouts", "ui-binding-catalog", "domain-models", "domain-models-status", "domain-models-delete", "domain-models-test", "domain-models-relation", "domain-models-relation-delete", "ui-layout-preview", "ui-layout-test", "ui-layout-generate", "widgets", "widget-generate",
+          "customers", "bootstrap", "conversations", "logs", "inspector", "tools", "ccre-rules", "treatment-preview", "treatment-runs"].includes(id));
+        const domainApproval = resource === "approvals" && id !== "policy";
+        const domainApi = domainAdmin || domainApproval || ["debug", "ops", "ops-incidents", "sales", "sales-deals"].includes(resource);
+        if (!domainApi && !membership.isTenantAdmin(actor)) throw new ApiError(403, "tenant_admin_required", "This setting requires a tenant administrator.");
+      }
     }
     if (["ops", "ops-incidents"].includes(resource)) requireChatDomain("it_ops", "");
     if (["sales", "sales-deals"].includes(resource)) requireChatDomain("sales_revops", "");
@@ -1177,7 +1200,7 @@ export async function startApp(options: Options) {
       store, runtime, gateway: options.gateway ?? null, dataDir: options.dataDir, experience,
       registry, membership, portfolioSnapshots, goalProgressProvider, recommendationRegistry, opsStore, salesStore,
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
-      omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, connectorStore,
+      omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
       verticalFactory, piiFirewall, sphotonCatalog, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
@@ -1238,11 +1261,25 @@ export async function startApp(options: Options) {
     }
     if (resource === "chat-governed-update" && !id && method === "POST") {
       const input = await body(req, governedUpdateRequestSchema, 16 * 1024);
-      const actor = input.requestedBy?.trim() || operator || selectedProfile || "customer";
+      let resolvedActor = input.requestedBy?.trim() || operator || selectedProfile || "customer";
+      if (!identityRbac.isPocDemoMode()) {
+        const authResult = identityRbac.authenticateRequest(req);
+        const check = identityRbac.authorize(
+          authResult.ok ? authResult.principal : null,
+          "governed_update:submit",
+          input.domainId,
+        );
+        if (!check.allowed) throw new ApiError(check.status, check.code, check.reason);
+        if (authResult.ok) {
+          resolvedActor = authResult.principal.actingFor
+            ? `${authResult.principal.displayName} (OBO ${authResult.principal.actingFor})`
+            : authResult.principal.displayName;
+        }
+      }
       const outcome = executeGovernedUpdate(
-        { ...input, requestedBy: actor },
+        { ...input, requestedBy: resolvedActor },
         { approvalStore, systemConfig, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
-        actor,
+        resolvedActor,
       );
       return json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
     }

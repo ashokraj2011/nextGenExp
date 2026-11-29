@@ -22,6 +22,16 @@ import {
 import type { DomainPackId } from "../../../packages/contracts/domain-packs";
 import type { ApprovalDispatcher } from "../approval-dispatcher";
 import {
+  authEnforcementModeSchema,
+  customerIdpConfigSchema,
+  identitySimulateInputSchema,
+  rbacPolicySchema,
+  secretUpsertInputSchema,
+  workforceIdpConfigSchema,
+} from "../../../packages/contracts/identity-vault";
+import type { IdentityRbacService } from "../identity-rbac";
+import type { SecretVault } from "../secret-vault";
+import {
   buildCapabilityLineageView,
   decideGovernedApproval,
   enrichApprovalRecord,
@@ -191,6 +201,8 @@ export interface AdminStudioRouteDeps {
   tradeStore: TradeStore;
   approvalStore: ApprovalStore;
   approvalDispatcher: ApprovalDispatcher;
+  secretVault: SecretVault;
+  identityRbac: IdentityRbacService;
   connectorStore: ConnectorStore;
   workflowEngine: WorkflowEngine;
   writeAudit: WriteAuditStore;
@@ -220,7 +232,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     store, runtime, gateway, dataDir, experience, registry, membership, portfolioSnapshots,
     goalProgressProvider, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
-    approvalStore, approvalDispatcher, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
+    approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
     integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
@@ -925,7 +937,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const input = await body(req, systemRollbackRequestSchema, 8 * 1024);
     try {
       const entity = systemConfig.rollback({ ...input, updatedBy: requireOperator() });
-      reloadAllControlPlaneStores({ sphotonCatalog, integrationTasks, mcpExposure });
+      reloadAllControlPlaneStores({ sphotonCatalog, integrationTasks, mcpExposure, identityRbac });
       json(res, {
         entity,
         revisions: systemConfig.history(input.domainId, input.kind, input.entityId),
@@ -943,7 +955,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const raw = await body(req, systemConfigBundleSchema, 256 * 1024);
     try {
       const result = systemConfig.importTenantBundle(raw, requireOperator());
-      reloadAllControlPlaneStores({ sphotonCatalog, integrationTasks, mcpExposure });
+      reloadAllControlPlaneStores({ sphotonCatalog, integrationTasks, mcpExposure, identityRbac });
       json(res, {
         ...result,
         entities: systemConfig.list(),
@@ -1026,6 +1038,49 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     json(res, { deleted: removed });
     return true;
   }
+  if (id === "identity-security" && method === "GET") {
+    json(res, identityRbac.view());
+    return true;
+  }
+  if (id === "identity-mode" && method === "POST") {
+    const { mode } = await body(req, z.object({ mode: authEnforcementModeSchema }).strict(), 2 * 1024);
+    try {
+      json(res, identityRbac.setAuthMode(mode, requireOperator()));
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "identity_mode_error", err instanceof Error ? err.message : "Could not change auth mode.");
+    }
+  }
+  if (id === "identity-provider" && method === "POST") {
+    const raw = await body(req, z.union([workforceIdpConfigSchema, customerIdpConfigSchema]), 16 * 1024);
+    const updated = raw.plane === "workforce_sso"
+      ? identityRbac.saveWorkforceIdp(raw, requireOperator())
+      : identityRbac.saveCustomerIdp(raw, requireOperator());
+    json(res, updated);
+    return true;
+  }
+  if (id === "rbac-policy" && method === "POST") {
+    const policy = await body(req, rbacPolicySchema, 32 * 1024);
+    json(res, identityRbac.saveRbacPolicy(policy, requireOperator()));
+    return true;
+  }
+  if (id === "identity-simulate" && method === "POST") {
+    const input = await body(req, identitySimulateInputSchema, 8 * 1024);
+    json(res, identityRbac.simulate(input));
+    return true;
+  }
+  if (id === "vault-secrets" && method === "POST") {
+    const input = await body(req, secretUpsertInputSchema, 16 * 1024);
+    const meta = secretVault.upsert(input, requireOperator());
+    json(res, { secret: meta, view: identityRbac.view() });
+    return true;
+  }
+  if (id === "vault-secrets-delete" && method === "POST") {
+    const { secretKey } = await body(req, z.object({ secretKey: z.string().trim().min(1).max(100) }).strict(), 4 * 1024);
+    const deleted = secretVault.delete(secretKey, requireOperator());
+    json(res, { deleted, view: identityRbac.view() });
+    return true;
+  }
   if (id === "system-copilot" && method === "POST") {
     const { message } = await body(req, systemCopilotRequestSchema, 16 * 1024);
     try {
@@ -1039,6 +1094,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
           operatorName: requireOperator(),
           buildLineage: () => getCapabilityLineage(),
           dispatcher: approvalDispatcher,
+          identityRbac,
           origin,
           gateway,
           dataDir,

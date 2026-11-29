@@ -218,9 +218,18 @@ function createSandboxHandlers(orders?: ReturnType<typeof orderSource>): Record<
   };
 }
 
+let activeSecretResolver: ((ref: string) => string | undefined) | null = null;
+export function setIntegrationSecretResolver(resolver: ((ref: string) => string | undefined) | null): void {
+  activeSecretResolver = resolver;
+}
+
 async function callHttp(integration: Integration, contract: TaskContract, input: Record<string, unknown>, signal: AbortSignal): Promise<TransportResponse> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const secret = integration.secretRef ? process.env[integration.secretRef] : undefined;
+  const secret = integration.secretRef
+    ? (integration.secretRef.startsWith("secret://vault/")
+        ? activeSecretResolver?.(integration.secretRef)
+        : process.env[integration.secretRef])
+    : undefined;
   if (secret) headers.Authorization = `Bearer ${secret}`;
   const timeout = AbortSignal.timeout(integration.timeoutMs);
   const combined = AbortSignal.any([signal, timeout]);

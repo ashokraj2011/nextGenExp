@@ -12,6 +12,7 @@ const SIDEBAR_STORAGE_KEY = "cep.adminSidebarCollapsed";
 const Tools = lazy(() => import("./admin").then(({ AdminPage }) => ({ default: AdminPage })));
 const DataModelStudio = lazy(() => import("./data-model-studio").then(({ DataModelStudio }) => ({ default: DataModelStudio })));
 const CapabilityLineageStudio = lazy(() => import("./capability-lineage-studio").then(({ CapabilityLineageStudio }) => ({ default: CapabilityLineageStudio })));
+const IdentityVaultStudio = lazy(() => import("./identity-vault-studio").then(({ IdentityVaultStudio }) => ({ default: IdentityVaultStudio })));
 const SystemConfigStudio = lazy(() => import("./system-config-studio").then(({ SystemConfigStudio }) => ({ default: SystemConfigStudio })));
 const PolicyStudio = lazy(() => import("./policy-studio").then(({ PolicyStudio }) => ({ default: PolicyStudio })));
 const Customer360 = lazy(() => import("./customer-360-admin").then(({ Customer360Admin }) => ({ default: Customer360Admin })));
@@ -105,6 +106,7 @@ export function AdminWorkspace() {
           {path === adminPaths.tools && <Tools />}
           {path === adminPaths.dataModels && <DataModelStudio />}
           {path === adminPaths.lineage && <CapabilityLineageStudio />}
+          {path === adminPaths.identity && <IdentityVaultStudio />}
           {path === adminPaths.system && <SystemConfigStudio />}
           {path === adminPaths.recommendations && <PolicyStudio initialTab="pzn" />}
           {path === adminPaths.customers && <Customer360 />}

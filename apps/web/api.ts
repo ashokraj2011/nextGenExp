@@ -781,6 +781,24 @@ export const api = {
       | { status: "executed"; resolverTrace: import("../../packages/contracts/capability-lineage").ApprovalResolverResult; executionResult: { sfieldRunId: string; summary: string; responsePreview: string } }
       | { status: "pending_approval"; resolverTrace: import("../../packages/contracts/capability-lineage").ApprovalResolverResult; approval: import("../../packages/contracts/capability-lineage").CapabilityLineageResponse["pendingApprovals"][number] }
     >("/api/chat-governed-update", input),
+  identitySecurity: () => request<import("../../packages/contracts/identity-vault").IdentitySecurityView>("/api/admin/identity-security"),
+  setIdentityMode: (mode: import("../../packages/contracts/identity-vault").AuthEnforcementMode) =>
+    request<import("../../packages/contracts/identity-vault").IdentitySecurityView>("/api/admin/identity-mode", { mode }),
+  saveIdentityProvider: (config: import("../../packages/contracts/identity-vault").WorkforceIdpConfig | import("../../packages/contracts/identity-vault").CustomerIdpConfig) =>
+    request<import("../../packages/contracts/identity-vault").IdentitySecurityView>("/api/admin/identity-provider", config),
+  saveRbacPolicy: (policy: import("../../packages/contracts/identity-vault").RbacPolicy) =>
+    request<import("../../packages/contracts/identity-vault").IdentitySecurityView>("/api/admin/rbac-policy", policy),
+  simulateIdentity: (input: import("../../packages/contracts/identity-vault").IdentitySimulateInput) =>
+    request<{
+      token: string;
+      principal: import("../../packages/contracts/identity-vault").AuthenticatedPrincipal;
+      authMode: import("../../packages/contracts/identity-vault").AuthEnforcementMode;
+      evaluations: import("../../packages/contracts/identity-vault").PermissionEvaluation[];
+    }>("/api/admin/identity-simulate", input),
+  upsertVaultSecret: (input: import("../../packages/contracts/identity-vault").SecretUpsertInput) =>
+    request<{ secret: import("../../packages/contracts/identity-vault").SecretMetadata; view: import("../../packages/contracts/identity-vault").IdentitySecurityView }>("/api/admin/vault-secrets", input),
+  deleteVaultSecret: (secretKey: string) =>
+    request<{ deleted: boolean; view: import("../../packages/contracts/identity-vault").IdentitySecurityView }>("/api/admin/vault-secrets-delete", { secretKey }),
   handoffs: () => request<import("../../packages/contracts/handoff").HandoffInboxView>("/api/admin/handoffs"),
   activeHandoff: (personaId: string) => request<{ ticket: import("../../packages/contracts/handoff").HandoffTicket | null }>(`/api/handoffs/active?personaId=${encodeURIComponent(personaId)}`),
   createHandoff: (input: import("../../packages/contracts/handoff").CreateHandoffInput) => request<{ ticket: import("../../packages/contracts/handoff").HandoffTicket }>("/api/handoffs", input),

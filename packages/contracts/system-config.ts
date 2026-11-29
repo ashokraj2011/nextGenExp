@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { CapabilityLineageResponse } from "./capability-lineage";
+import type { IdentitySecurityView } from "./identity-vault";
 
 export const systemConfigKindSchema = z.enum([
   "smass_virtual_model",
@@ -9,6 +10,10 @@ export const systemConfigKindSchema = z.enum([
   "task_contract",
   "mcp_exposure",
   "approval_resolver",
+  "identity_provider",
+  "rbac_policy",
+  "auth_mode",
+  "secret_ref",
 ]);
 export type SystemConfigKind = z.infer<typeof systemConfigKindSchema>;
 
@@ -119,6 +124,10 @@ export type SystemCopilotCard =
       kind: "approval_loop";
       approverResolverToolRef: string;
       approvals: CapabilityLineageResponse["pendingApprovals"];
+    }
+  | {
+      kind: "identity_security";
+      security: IdentitySecurityView;
     };
 
 export type SystemCopilotResponse = {

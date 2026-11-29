@@ -1575,3 +1575,147 @@ test("end-to-end #1 + #3 + #4: compound System Config Copilot approval rules, Cu
   });
   assert.ok(cleanup.reply.includes("Deleted custom"));
 });
+
+test("Dual-Plane Identity (Workforce SSO + Customer CIAM), RBAC isolation, AES-256-GCM Secret Vault, and 1-click POC Demo switch", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Starts in POC Demo Mode (all enterprise auth & RBAC switched OFF for frictionless demos)
+  const initial = await client.request<{
+    authMode: string;
+    pocDemoActive: boolean;
+    workforceIdp: { plane: string; provider: string };
+    customerIdp: { plane: string; forbidControlPlane: boolean; forbidSelfApproval: boolean };
+    rbacPolicy: { groupMappings: Array<{ idpGroup: string; roles: string[] }> };
+  }>("/api/admin/identity-security");
+  assert.equal(initial.authMode, "poc_demo");
+  assert.equal(initial.pocDemoActive, true);
+  assert.equal(initial.workforceIdp.plane, "workforce_sso");
+  assert.equal(initial.customerIdp.plane, "customer_idp");
+  assert.equal(initial.customerIdp.forbidControlPlane, true);
+  assert.equal(initial.customerIdp.forbidSelfApproval, true);
+
+  // 2. Store AES-256-GCM encrypted secret in Vault -> never leaks plaintext in API or tenant bundle export!
+  const stored = await client.request<{
+    secret: { secretKey: string; secretUri: string; maskedPreview: string; keyVersion: number };
+  }>("/api/admin/vault-secrets", {
+    secretKey: "stripe_demo_key",
+    label: "Stripe API Key",
+    plaintextValue: "sk_live_SUPER_SECRET_VALUE_9876",
+  });
+  assert.equal(stored.secret.secretUri, "secret://vault/stripe_demo_key");
+  assert.equal(stored.secret.keyVersion, 1);
+  assert.ok(!stored.secret.maskedPreview.includes("SUPER_SECRET"));
+
+  const exportedBundle = await client.request<Record<string, unknown>>("/api/admin/system-config-export");
+  assert.equal(JSON.stringify(exportedBundle).includes("SUPER_SECRET_VALUE"), false);
+  assert.equal(JSON.stringify(exportedBundle).includes("secret://vault/stripe_demo_key"), true);
+
+  // 3. Mint signed tokens for 3 distinct personas (Employee Builder+Chat, External Customer, Compliance Approver)
+  const employeeBuilderSim = await client.request<{
+    token: string;
+    principal: { plane: string; roles: string[] };
+    evaluations: Array<{ permission: string; allowedUnderEnforced: boolean }>;
+  }>("/api/admin/identity-simulate", {
+    plane: "workforce_sso",
+    subject: "emp_rachel",
+    displayName: "Rachel Green",
+    groups: ["okta:pzn-builders"],
+    domainId: "wealth",
+  });
+  assert.equal(employeeBuilderSim.principal.plane, "workforce_sso");
+  assert.ok(employeeBuilderSim.principal.roles.includes("domain_builder"));
+  assert.ok(employeeBuilderSim.principal.roles.includes("workspace_user"));
+  assert.equal(employeeBuilderSim.evaluations.find((e) => e.permission === "admin:models_write")?.allowedUnderEnforced, true);
+  assert.equal(employeeBuilderSim.evaluations.find((e) => e.permission === "chat:internal_workspace")?.allowedUnderEnforced, true);
+  assert.equal(employeeBuilderSim.evaluations.find((e) => e.permission === "approvals:decide")?.allowedUnderEnforced, false);
+
+  const customerSim = await client.request<{
+    token: string;
+    principal: { plane: string; roles: string[] };
+    evaluations: Array<{ permission: string; allowedUnderEnforced: boolean }>;
+  }>("/api/admin/identity-simulate", {
+    plane: "customer_idp",
+    subject: "cust_alice",
+    displayName: "Alice Morgan",
+    identifiers: { mid: "MID-ALICE" },
+    domainId: "wealth",
+  });
+  assert.equal(customerSim.principal.plane, "customer_idp");
+  assert.deepEqual(customerSim.principal.roles, ["customer"]);
+  assert.equal(customerSim.evaluations.find((e) => e.permission === "chat:customer_experience")?.allowedUnderEnforced, true);
+  assert.equal(customerSim.evaluations.find((e) => e.permission === "admin:system_config")?.allowedUnderEnforced, false);
+  assert.equal(customerSim.evaluations.find((e) => e.permission === "approvals:decide")?.allowedUnderEnforced, false);
+
+  const approverSim = await client.request<{ token: string }>("/api/admin/identity-simulate", {
+    plane: "workforce_sso",
+    subject: "emp_elena",
+    displayName: "Elena Vance",
+    groups: ["okta:wealth-compliance"],
+    domainId: "wealth",
+  });
+
+  // 4. Switch ON Enterprise Auth enforcement -> unauthenticated admin & cross-plane Customer admin calls are blocked!
+  const enforced = await client.request<{ authMode: string; pocDemoActive: boolean }>("/api/admin/identity-mode", { mode: "enforced" });
+  assert.equal(enforced.authMode, "enforced");
+  assert.equal(enforced.pocDemoActive, false);
+
+  // Unauthenticated admin request -> 401
+  const noTokenRes = await fetch(`${app.url}/api/admin/system-config`);
+  assert.equal(noTokenRes.status, 401);
+
+  // External Customer (Plane B) trying to hit Control Plane -> 403 Forbidden!
+  const custAdminRes = await fetch(`${app.url}/api/admin/system-config`, {
+    headers: { "X-CEP-Identity-Token": customerSim.token },
+  });
+  assert.equal(custAdminRes.status, 403);
+
+  // External Customer (Plane B) submits Wealth transfer -> 202 Pending Approval!
+  const custUpdateRes = await fetch(`${app.url}/api/chat-governed-update`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CEP-Identity-Token": customerSim.token,
+    },
+    body: JSON.stringify({
+      domainId: "wealth",
+      toolRef: "funding.transfer.execute@1.0.0",
+      entityId: "wealth.portfolio",
+      recordId: "cust_alice",
+      action: "funding_transfer",
+      payload: { amountCents: 1_500_000, fundingMethod: "ach_checking" },
+      metadata: { channel: "wealth_embed_sdk" },
+    }),
+  });
+  assert.equal(custUpdateRes.status, 202);
+  const custUpdateJson = (await custUpdateRes.json()) as { approval: { id: string } };
+
+  // External Customer (Plane B) trying to self-approve -> 403 Forbidden!
+  const custSelfApprove = await fetch(`${app.url}/api/admin/capability-approval-decide`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CEP-Identity-Token": customerSim.token },
+    body: JSON.stringify({ approvalId: custUpdateJson.approval.id, decision: "approve" }),
+  });
+  assert.equal(custSelfApprove.status, 403);
+
+  // Workforce Compliance Approver (Plane A) approves the customer's gated update -> 200 Executed!
+  const workforceApprove = await fetch(`${app.url}/api/admin/capability-approval-decide`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CEP-Identity-Token": approverSim.token },
+    body: JSON.stringify({ approvalId: custUpdateJson.approval.id, decision: "approve", actor: "Elena Vance" }),
+  });
+  assert.equal(workforceApprove.status, 200);
+  const approvedJson = (await workforceApprove.json()) as { ok: true; approval: { status: string } };
+  assert.equal(approvedJson.approval.status, "executed");
+
+  // 5. 1-click switch OFF back to POC Demo Mode -> open access (no Bearer JWT needed) immediately restored!
+  const backToDemo = await client.request<{ authMode: string; pocDemoActive: boolean }>("/api/admin/identity-mode", { mode: "poc_demo" });
+  assert.equal(backToDemo.authMode, "poc_demo");
+  assert.equal(backToDemo.pocDemoActive, true);
+  const openAgain = await client.request<{ tenantId: string }>("/api/admin/system-config");
+  assert.ok(openAgain.tenantId.length > 0);
+
+  // Clean up test vault secret
+  await client.request("/api/admin/vault-secrets-delete", { secretKey: "stripe_demo_key" });
+});

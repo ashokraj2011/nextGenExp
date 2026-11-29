@@ -18,6 +18,7 @@ import type {
 import type { ApprovalDispatcher } from "./approval-dispatcher";
 import { callConfiguredLlmJson } from "./dynamic-ui-generator";
 import type { GatewaySettings } from "./gateway";
+import type { IdentityRbacService } from "./identity-rbac";
 import type { IntegrationTaskStore } from "./integration-tasks";
 import type { McpExposureStore } from "./mcp-exposure-store";
 import type { SphotonCatalogService } from "./sphoton-catalog";
@@ -31,15 +32,17 @@ export interface SystemCopilotDeps {
   operatorName: string;
   buildLineage?: () => CapabilityLineageResponse;
   dispatcher?: ApprovalDispatcher;
+  identityRbac?: IdentityRbacService;
   origin?: string;
   gateway?: GatewaySettings | null;
   dataDir?: string;
 }
 
-export function reloadAllControlPlaneStores(deps: Pick<SystemCopilotDeps, "sphotonCatalog" | "integrationTasks" | "mcpExposure">) {
+export function reloadAllControlPlaneStores(deps: Pick<SystemCopilotDeps, "sphotonCatalog" | "integrationTasks" | "mcpExposure" | "identityRbac">) {
   deps.sphotonCatalog.reloadFromSystemConfig();
   deps.integrationTasks.reloadFromSystemConfig();
   deps.mcpExposure.reloadFromSystemConfig();
+  deps.identityRbac?.reloadFromSystemConfig();
 }
 
 function summarizeCounts(entities: ReturnType<SystemConfigStore["list"]>): Record<string, number> {
@@ -51,6 +54,10 @@ function summarizeCounts(entities: ReturnType<SystemConfigStore["list"]>): Recor
 }
 
 function detectKindFilter(lower: string): SystemConfigKind | undefined {
+  if (/\b(identity\s*provider|sso|ciam|idp)\b/.test(lower)) return "identity_provider";
+  if (/\b(rbac|role\s*mapping)\b/.test(lower)) return "rbac_policy";
+  if (/\b(secret\s*ref|vault\s*secret)\b/.test(lower)) return "secret_ref";
+  if (/\b(auth\s*mode)\b/.test(lower)) return "auth_mode";
   if (/\b(approval\s*resolver|approval\s*rule)\b/.test(lower)) return "approval_resolver";
   if (/\b(virtual\s*model|smass\s*model|vdm)\b/.test(lower)) return "smass_virtual_model";
   if (/\b(relation|er\s*link|foreign\s*key)\b/.test(lower)) return "smass_relation";
@@ -146,6 +153,32 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
   const { systemConfig, sphotonCatalog, operatorName } = deps;
   const lower = message.toLowerCase();
   const allEntities = systemConfig.list();
+
+  // 00. Switch Auth Mode: POC Demo Mode (all auth/RBAC OFF) <-> Enterprise Enforced
+  if (deps.identityRbac && /\b(poc\s*demo|demo\s*mode|disable\s+auth|switch\s+off\s+auth|turn\s+off\s+auth|bypass\s+auth)\b/.test(lower)) {
+    const security = deps.identityRbac.setAuthMode("poc_demo", operatorName);
+    return {
+      reply: "Switched to **POC Demo Mode** — all Workforce SSO, Customer CIAM, and RBAC checks are switched **OFF** for frictionless demos (recorded in `system_entities` with revision history).",
+      cards: [{ kind: "identity_security", security }],
+      suggestedPrompts: ["Enable enterprise auth enforcement", "Show UX to data model to tools lineage", "Show system catalog"],
+    };
+  }
+  if (deps.identityRbac && /\b(enforce\s+(?:enterprise\s+)?auth|enable\s+(?:enterprise\s+)?auth|enforce\s+(?:sso|rbac)|strict\s+auth|turn\s+on\s+auth)\b/.test(lower)) {
+    const security = deps.identityRbac.setAuthMode("enforced", operatorName);
+    return {
+      reply: "Switched to **Enterprise Enforced Mode** — dual-plane **Workforce SSO** (Control Plane + Internal Workspaces) and **Customer CIAM / Host JWT** (External Wealth Chat) + RBAC isolation are now **ACTIVE**.",
+      cards: [{ kind: "identity_security", security }],
+      suggestedPrompts: ["Switch to POC demo mode", "Show approval loop", "Export tenant bundle"],
+    };
+  }
+  if (deps.identityRbac && /\b(identity|sso|ciam|rbac|secret\s*vault|vault|auth\s*mode|security)\b/.test(lower) && !/\b(catalog|history|rollback|export|import)\b/.test(lower)) {
+    const security = deps.identityRbac.view();
+    return {
+      reply: `Dual-Plane Identity & Secret Vault — current mode: **${security.pocDemoActive ? "POC Demo Mode (Auth OFF)" : "Enterprise Enforced"}**. Workforce SSO: **${security.workforceIdp.provider}**, Customer CIAM: **${security.customerIdp.provider}**, RBAC mappings: **${security.rbacPolicy.groupMappings.length}**, Vault secrets: **${security.secrets.length}** (\`${security.vaultProvider}\`).`,
+      cards: [{ kind: "identity_security", security }],
+      suggestedPrompts: [security.pocDemoActive ? "Enable enterprise auth enforcement" : "Switch to POC demo mode", "Show system catalog", "Export tenant bundle"],
+    };
+  }
 
   // A. Delete custom approval_resolver rule
   if (/\b(delete|remove)\b/.test(lower) && /\b(approval\s+rule|approval\s+resolver)\b/.test(lower)) {
