@@ -202,7 +202,22 @@ flowchart LR
   AP -.-> REV
 ```
 
-## Track B — Enterprise Production Hardening *(Proposed)*
+## Track B — Live Pinned-Screen Freshness & Hybrid Coalesced Polling *(Proposed)*
+
+- **What works today** ([pinned-cards-live.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/pinned-cards-live.ts), [http.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/http.ts#L1395)): Pinned cards record their inferred `sfield` tool refs and refresh **on demand** (`GET /api/pinned-cards?live=1` or `POST /api/pinned-cards/:id/refresh`). Open pinned screens do not auto-refresh or withdraw stale CTAs while idle.
+- **Proposed 3-Tier Freshness Model (over one SSE stream per active pinned screen)**:
+  1. **Tier 1 — Event-Driven Push (0 Polling)**: Internal `UPDATE` executions, approval completions, schema drift events, and external webhooks/CDC look up active subscribers keyed by `(tenantId, toolRef, MID / recordId)` and push instant `withdraw` or `update` SSE frames.
+  2. **Tier 2 — Server-Coalesced TTL Polling (for legacy/cURL APIs without webhooks)**: Each `smass` model / `task_contract` declares `refreshMode` (`push_only | poll_when_visible | on_demand`) and `ttlSeconds`. The client pauses its SSE subscription when `document.visibilityState === "hidden"`. On the server, one shared poller deduplicates reads by `(tenantId, toolRef, MID / recordId)` (bounding load to at most `1 / ttlSeconds` regardless of open tabs), hashes the materialized result (`sha256`), and pushes an SSE frame **only when the data digest or rule eligibility changes**.
+  3. **Tier 3 — Action-Time Freshness & Contract Guard**: Every signed CTA carries the card's compiled contract fingerprint, data digest, and freshness timestamp. Clicking a stale button between polls is rejected server-side (`409 stale_surface`) and returns the freshly re-evaluated card.
+
+| Change Source | Proposed Delivery Mechanism | Upstream API Cost |
+|---|---|---|
+| Schema drift / owner-approved remapping | Instant SSE (`withdraw` affected fields/CTAs → re-evaluate in place) | `0` until remapped |
+| Internal `UPDATE` / Approval / External Webhook | Instant SSE push on matching `(toolRef, MID)` | `1` read per affected subscriber |
+| External API without webhooks | Visibility-aware SSE + server-coalesced TTL poller (diff-only push) | Max `1 / ttlSeconds` per active visible user |
+| Stale click between polls | Server rejects (`409 stale_surface`) via signed contract/data digest + returns fresh card | `1` verification read on click |
+
+## Track C — Enterprise Production Hardening *(Proposed)*
 
 | Capability | Current State (Built Today) | Proposed Production Target (Not Yet Built) |
 |---|---|---|
@@ -227,12 +242,14 @@ Legend: **Built & Verified** = live in code & covered by `194/194` tests · **Lo
 | `sphoton` Compile-Time Contract Compatibility Check (`incompatible_contract`) | **Built & Verified** | [compiler.ts](file:///Users/ashokraj/Downloads/NextGen/packages/sphoton/compiler.ts#L189) |
 | `UX → Data Model → Tools` Lineage & Dynamic UI LLM Mutability Prompt | **Built & Verified** | [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts), [ui-layout-generator.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ui-layout-generator.ts) |
 | Customer Chat Inline Action Controls + Live SSE Approval Status | **Built & Verified** | [inline-governed-edit.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/inline-governed-edit.tsx), [surface.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/surface.tsx) |
+| Pinned Live Cards (Pull-on-Demand Refresh via `sfield` Tool Refs) | **Built & Verified** | [pinned-cards-live.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/pinned-cards-live.ts), [http.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/http.ts#L1395) |
 | Unified `system` DB Schema, New-Revision Rollback + Store Reload, SHA-256 Bundles, Compound Copilot | **Built & Verified** | [system-config-store.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-config-store.ts#L301), [system-copilot.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/system-copilot.ts) |
 | Approver Resolver Tool, HMAC-Signed Callbacks, SLA Escalation, Local Wealth Audit Handler | **Local / Mockable** | [approval-dispatcher.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/approval-dispatcher.ts), [capability-lineage.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/capability-lineage.ts#L1021) |
 | Dual-Plane Identity (`workforce_sso` + `customer_idp`), RBAC, 1-Click POC Switch | **Local / Mockable** | [identity-rbac.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/identity-rbac.ts), [identity-vault-studio.tsx](file:///Users/ashokraj/Downloads/NextGen/apps/web/identity-vault-studio.tsx) |
 | AES-256-GCM Secret Vault (for credentials stored via Vault & referenced by `secret://vault/<key>`) | **Local / Mockable** | [secret-vault.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/secret-vault.ts) |
 | UX Evolution Proposal Scanner (UX-only seed) | **Built (Seed Only)** | [ux-evolution.ts](file:///Users/ashokraj/Downloads/NextGen/apps/server/ux-evolution.ts) |
 | Active Open-Card Withdrawal & Live Re-Evaluation on Schema Drift (Self-Aware Acceptance Test) | **Proposed** | Not yet implemented |
+| Hybrid Pinned-Screen SSE Push + Visibility-Aware Server-Coalesced TTL Polling + `409 stale_surface` Guard | **Proposed** | Not yet implemented |
 | `sfield.self.*` Homoiconic Self-Models, Tension Engine, & Mandatory Config Approval Gate | **Proposed** | Not yet implemented |
 | Live External OIDC/JWKS, Postgres RLS, Cloud KMS, Bank Settlement Rail, Distributed SSE, GitOps | **Proposed** | Not yet implemented |
 
