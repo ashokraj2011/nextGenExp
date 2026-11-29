@@ -28,6 +28,9 @@ import { startFixtureGateway, type TestInterceptor } from "./gateway-fixture";
 import { mockRuleGlossary } from "../packages/rule-glossary";
 import { fixturePortfolioSnapshotProvider, type PortfolioSnapshotProvider } from "../packages/portfolio-snapshot";
 import { fixtureGoalProgressProvider, type GoalProgressProvider } from "../packages/goal-progress";
+import { detectChatGovernedEdit, parseTargetUsdAmountCents } from "../apps/server/chat-governed-edit";
+import { ApprovalStore } from "../apps/server/approval-store";
+import { decideGovernedApproval } from "../apps/server/capability-lineage";
 
 async function fixture(intercept?: TestInterceptor, opts: {
   noGateway?: boolean;
@@ -1500,15 +1503,195 @@ test("chat-driven governed edits execute updatable fields via approval engine an
   assert.ok((blocked.turn.governedEdit?.alternatives?.length ?? 0) >= 2);
   assert.match(blocked.turn.experience?.intro ?? "", /read-only/i);
 
-  // 2. Updatable home goal monthly contribution routes cleanly through governed update / approval loop
+  // 2. Updatable home goal monthly contribution routes cleanly through governed update / approval loop AND actually persists!
   const updated = await client.ask(chat.id, "Update my monthly savings contribution to $1,200");
   assert.ok(updated.turn.governedEdit, "expected governedEdit result on conversational update");
-  assert.ok(
-    updated.turn.governedEdit.status === "executed" || updated.turn.governedEdit.status === "pending_approval",
-    `unexpected status: ${updated.turn.governedEdit.status}`,
-  );
+  assert.equal(updated.turn.governedEdit.status, "executed");
   assert.equal(updated.turn.governedEdit.fieldKey, "monthlyContributionCents");
   assert.equal(updated.turn.governedEdit.requestedValueLabel, "$1,200/mo");
+
+  // P1 verification: goal changes actually persist in /api/goals AND /api/bootstrap overview.homeGoal!
+  const goalsRes = await client.request<{ goals: Array<{ id: string; monthlyContributionCents: number; targetCents: number }> }>(
+    "/api/goals?personaId=demo-learner",
+  );
+  const homeGoal = goalsRes.goals.find((g) => g.id === "builtin-home-demo-learner");
+  assert.equal(homeGoal?.monthlyContributionCents, 120_000, "expected persisted monthly contribution to be $1,200 (120000 cents)");
+  const bootAfter = await client.request<Bootstrap>("/api/bootstrap");
+  const aliceAfter = bootAfter.personas.find((p) => p.personaId === "demo-learner");
+  assert.equal(aliceAfter?.overview?.homeGoal?.monthlyContributionCents, 120_000, "expected goalProgressProvider to reflect saved $1,200/mo");
+
+  // P1 verification: "from $500 to $750" parses $750 (never $500) and what-if questions never trigger an update!
+  assert.equal(parseTargetUsdAmountCents("change my contribution from $500 to $750"), 75_000);
+  assert.equal(parseTargetUsdAmountCents("change my contribution from $500"), null);
+  assert.equal(detectChatGovernedEdit("What if I change my monthly contribution to $1,200?"), null);
+  assert.equal(detectChatGovernedEdit("What if I change my monthly contribution?"), null);
+  assert.equal(detectChatGovernedEdit("Should I increase my monthly savings to $1,500?"), null);
+  const fromToDetected = detectChatGovernedEdit("change my contribution from $500 to $750");
+  assert.equal(fromToDetected?.kind, "updatable");
+  assert.equal(fromToDetected.kind === "updatable" ? fromToDetected.amountCents : null, 75_000);
+
+  const fromToTurn = await client.ask(chat.id, "Change my contribution from $1,200 to $750");
+  assert.equal(fromToTurn.turn.governedEdit?.status, "executed");
+  assert.equal(fromToTurn.turn.governedEdit?.requestedValueLabel, "$750/mo");
+  const goalsAfter750 = await client.request<{ goals: Array<{ id: string; monthlyContributionCents: number }> }>(
+    "/api/goals?personaId=demo-learner",
+  );
+  assert.equal(goalsAfter750.goals.find((g) => g.id === "builtin-home-demo-learner")?.monthlyContributionCents, 75_000);
+});
+
+test("P1 security & P2 integrity: sketch-to-ui verifies conversation scope before reading data and separates unverified sketch figures", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { client } = f;
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==";
+
+  // Create a conversation belonging to Alice (demo-learner) in wealth
+  const aliceConv = await client.conversation("normal", "demo-learner");
+
+  // Mismatched personaId on Alice's conversation MUST fail with 403 before reading Marcus's data!
+  await client.request(
+    "/api/sketch-to-ui",
+    {
+      conversationId: aliceConv.id,
+      domainId: "wealth",
+      personaId: "demo-marcus",
+      imageDataUrl: png,
+      prompt: "show portfolio",
+    },
+    403,
+  );
+
+  // Mismatched domainId on Alice's conversation MUST fail with 403!
+  await client.request(
+    "/api/sketch-to-ui",
+    {
+      conversationId: aliceConv.id,
+      domainId: "it_ops",
+      imageDataUrl: png,
+      prompt: "show incidents",
+    },
+    403,
+  );
+
+  // Unknown / foreign conversationId MUST fail with 404 (never silently create a new conversation with untrusted personaId)!
+  await client.request(
+    "/api/sketch-to-ui",
+    {
+      conversationId: "conv_does_not_exist",
+      domainId: "wealth",
+      personaId: "demo-marcus",
+      imageDataUrl: png,
+      prompt: "show portfolio",
+    },
+    404,
+  );
+
+  // P2 verification: unverified sketch/model example metrics NEVER appear inside the verified metrics block
+  const res = await client.request<{
+    experience: { blocks: Array<{ component: string; props: { nodes?: Array<{ type: string; items?: Array<{ label: string; value: string }> }> } }> };
+  }>(
+    "/api/sketch-to-ui",
+    {
+      conversationId: aliceConv.id,
+      domainId: "wealth",
+      personaId: "demo-learner",
+      imageDataUrl: png,
+      prompt: "portfolio dashboard",
+    },
+    201,
+  );
+  const canvas = res.experience.blocks.find((b) => b.component === "PznDynamicCanvas");
+  const metricsNode = canvas?.props.nodes?.find((n) => n.type === "metrics");
+  assert.ok(metricsNode?.items?.length, "expected verified live metrics");
+  const allowedVerifiedLabels = new Set(["Total Portfolio", "Invested Equities", "Cash Available", "Home Goal Progress", "Top Sector"]);
+  for (const item of metricsNode.items) {
+    assert.ok(
+      allowedVerifiedLabels.has(item.label),
+      `unverified sketch metric "${item.label}" (${item.value}) leaked into verified metrics strip`,
+    );
+  }
+});
+
+test("P1 security: 'What is demo mode?' never disables auth checks and approvals record the actual deciding operator", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { client } = f;
+
+  // Mint a Workforce SSO tenant_admin token before enabling Enterprise Enforced mode
+  const adminSim = await client.request<{ token: string }>("/api/admin/identity-simulate", {
+    plane: "workforce_sso",
+    subject: "emp_admin",
+    displayName: "Platform Admin",
+    groups: ["okta:platform-admins"],
+  }, 200);
+  const authHeaders = { "X-CEP-Identity-Token": adminSim.token };
+
+  // Put auth into Enterprise Enforced mode
+  await client.request("/api/admin/identity-mode", { mode: "enforced" }, 200, authHeaders);
+  const before = await client.request<{ pocDemoActive: boolean; authMode: string }>("/api/admin/identity-security", undefined, 200, authHeaders);
+  assert.equal(before.pocDemoActive, false);
+  assert.equal(before.authMode, "enforced");
+
+  // Asking a help question about demo mode MUST NOT switch off access checks!
+  const helpReply = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "What is demo mode?",
+  }, 200, authHeaders);
+  assert.match(helpReply.reply, /no settings were changed/i);
+  const afterHelp = await client.request<{ pocDemoActive: boolean; authMode: string }>("/api/admin/identity-security", undefined, 200, authHeaders);
+  assert.equal(afterHelp.pocDemoActive, false, "'What is demo mode?' must NOT enable POC demo mode");
+  assert.equal(afterHelp.authMode, "enforced");
+
+  const statusReply = await client.request<{ reply: string }>("/api/admin/system-copilot", {
+    message: "Is demo mode enabled?",
+  }, 200, authHeaders);
+  assert.match(statusReply.reply, /Enterprise Enforced/i);
+  const afterStatus = await client.request<{ pocDemoActive: boolean }>("/api/admin/identity-security", undefined, 200, authHeaders);
+  assert.equal(afterStatus.pocDemoActive, false);
+
+  // P1 approval reviewer attribution & dual-control self-approval check
+  const dir = await mkdtemp(join(tmpdir(), "pzn-apr-actor-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const approvalStore = new ApprovalStore(dir);
+  const created = approvalStore.createPending({
+    targetKind: "domain_write",
+    sfieldToolRef: "sales.deal.update@1.0.0",
+    domain: "sales_deal",
+    recordId: "DEAL-904",
+    action: "approve_discount",
+    title: "Discount approval test",
+    summary: "Routed to Priya Nair",
+    riskLevel: "high",
+    dualControl: true,
+    requester: "Alice Ops",
+    details: [{ label: "Discount", value: "20%" }],
+    payload: {
+      discountPct: 20,
+      _domainId: "sales_revops",
+      _resolvedApprover: { id: "apr_priya", name: "Priya Nair", role: "VP Sales", team: "RevOps", channel: "slack", slaMinutes: 15 },
+    },
+  });
+
+  // Same requester trying to self-approve MUST be blocked (NOT spoofed as Priya Nair!)
+  const selfAttempt = decideGovernedApproval(
+    { approvalId: created.id, decision: "approve", actor: "Priya Nair" },
+    { approvalStore },
+    "Alice Ops",
+  );
+  assert.equal(selfAttempt.ok, false);
+  if (!selfAttempt.ok) {
+    assert.equal(selfAttempt.code, "dual_control_violation");
+  }
+
+  // Different authenticated operator ("Jordan Ops") approving MUST record "Jordan Ops" (NOT assigned reviewer "Priya Nair"!)
+  const otherOperator = decideGovernedApproval(
+    { approvalId: created.id, decision: "approve", actor: "Priya Nair" },
+    { approvalStore },
+    "Jordan Ops",
+  );
+  assert.equal(otherOperator.ok, true);
+  if (otherOperator.ok) {
+    assert.equal(otherOperator.approval.decidedBy, "Jordan Ops");
+  }
 });
 
 test("sketch-to-ui converts a hand-drawn wireframe + industry holdings note into a valid live dashboard", async (t) => {

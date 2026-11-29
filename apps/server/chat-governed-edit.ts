@@ -4,6 +4,7 @@ import { findProfileById } from "../../packages/customer-profiles";
 import type { ApprovalDispatcher } from "./approval-dispatcher";
 import type { ApprovalStore } from "./approval-store";
 import { executeGovernedUpdate } from "./capability-lineage";
+import type { CustomerGoalStore } from "./goal-store";
 import type { OpsIncidentStore } from "./ops-store";
 import type { SalesDealStore } from "./sales-store";
 import type { SystemConfigStore } from "./system-config-store";
@@ -30,26 +31,60 @@ export type DetectedChatGovernedEdit =
 
 const EDIT_VERB_RE = /\b(change|update|set|edit|modify|adjust|increase|raise|lower|decrease|bump)\b/i;
 
-function parseUsdAmountCents(message: string): number | null {
-  // Match "$1,200", "$65k", "$1.5k", "to 1200", "to 65,000"
-  const m = message.match(/\$\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kKmM])?\b/)
-    ?? message.match(/\b(?:to|at)\s+\$?([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kKmM])?\b/i);
-  if (!m) return null;
-  const raw = Number(m[1]!.replaceAll(",", ""));
+// Hypothetical, what-if, or exploratory questions must NEVER execute a mutation
+const HYPOTHETICAL_OR_QUESTION_RE = /\b(what\s+if|what\s+happens\s+if|what\s+would|if\s+i\s+(?:change|update|increase|raise|lower|decrease|set|adjust|bump|modify)|suppose\s+i|how\s+(?:would|will|much|long|soon)|should\s+i|could\s+i|would\s+it|simulate|model\s+(?:a|an|the|what)|hypothetical|scenario|preview\s+(?:changing|updating|increasing))\b/i;
+const DIRECT_POLITE_REQUEST_RE = /^\s*(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:change|update|set|edit|modify|adjust|increase|raise|lower|decrease|bump)\b/i;
+
+function toCents(amountStr: string, suffixStr?: string): number | null {
+  const raw = Number(amountStr.replaceAll(",", ""));
   if (!Number.isFinite(raw) || raw <= 0) return null;
-  const suffix = (m[2] ?? "").toLowerCase();
+  const suffix = (suffixStr ?? "").toLowerCase();
   const multiplier = suffix === "m" ? 1_000_000 : suffix === "k" ? 1_000 : 1;
   return Math.round(raw * multiplier * 100);
 }
 
 /**
+ * Parses the intended TARGET USD amount from an edit instruction.
+ * - Handles "from $500 to $750" -> ALWAYS returns $750 (the destination), never $500!
+ * - If "from $500" appears without a destination ("to $..."), returns null.
+ * - Prefers explicit destination prepositions ("to $X", "at $X", "into $X") over bare amounts.
+ */
+export function parseTargetUsdAmountCents(message: string): number | null {
+  // 1. Explicit "from $OLD to $NEW" -> always take $NEW
+  const fromTo = message.match(
+    /\bfrom\s+\$?\s*[0-9][0-9,]*(?:\.[0-9]{1,2})?\s*[kKmM]?\s+(?:to|up\s+to|down\s+to|into)\s+\$?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kKmM])?\b/i,
+  );
+  if (fromTo) return toCents(fromTo[1]!, fromTo[2]);
+
+  // 2. Explicit destination ("to $750", "up to $1,200", "at $65k")
+  const dest = message.match(
+    /\b(?:to|up\s+to|down\s+to|at|into)\s+\$?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kKmM])?\b/i,
+  );
+  if (dest) return toCents(dest[1]!, dest[2]);
+
+  // 3. If the message only mentions "from $500" without a target, do NOT pick the old value
+  if (/\bfrom\s+\$?\s*[0-9]/i.test(message)) return null;
+
+  // 4. Single bare currency amount (e.g., "set monthly contribution $1,200")
+  const bareMatches = [...message.matchAll(/\$\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*([kKmM])?\b/g)];
+  if (bareMatches.length === 1) {
+    return toCents(bareMatches[0]![1]!, bareMatches[0]![2]);
+  }
+  return null;
+}
+
+/**
  * Detects explicit conversational edit requests against governed Wealth data fields.
- * Intentionally avoids intercepting funding workflows ("Deposit $500", "Change it to $750"),
- * address updates ("update my address"), or read-only informational questions.
+ * Never triggers on what-if / hypothetical / exploratory questions, funding workflows,
+ * or address updates.
  */
 export function detectChatGovernedEdit(message: string): DetectedChatGovernedEdit | null {
   const clean = message.trim();
   if (!clean || !EDIT_VERB_RE.test(clean)) return null;
+
+  // Block what-if, hypothetical, and general interrogative questions from mutating data
+  if (HYPOTHETICAL_OR_QUESTION_RE.test(clean)) return null;
+  if (clean.endsWith("?") && !DIRECT_POLITE_REQUEST_RE.test(clean)) return null;
 
   // 1. Read-only balance / portfolio holdings edit attempts
   const readOnlyMatch = clean.match(
@@ -58,7 +93,7 @@ export function detectChatGovernedEdit(message: string): DetectedChatGovernedEdi
   if (readOnlyMatch) {
     const phrase = readOnlyMatch[1]!.toLowerCase();
     const isAccountBalance = phrase.includes("available") || phrase.includes("current");
-    const cents = parseUsdAmountCents(clean);
+    const cents = parseTargetUsdAmountCents(clean);
     const fieldLabel = phrase.replace(/\b\w/g, (c) => c.toUpperCase());
     return {
       kind: "read_only",
@@ -74,8 +109,8 @@ export function detectChatGovernedEdit(message: string): DetectedChatGovernedEdi
   }
 
   // 2. Home goal monthly contribution update
-  if (/\b(monthly\s+(?:savings?\s+)?contribution|monthly\s+savings?(?:\s+plan|\s+amount)?|monthly\s+goal\s+deposit)\b/i.test(clean)) {
-    const cents = parseUsdAmountCents(clean);
+  if (/\b(monthly\s+(?:savings?\s+)?contribution|monthly\s+savings?(?:\s+plan|\s+amount)?|monthly\s+goal\s+deposit|(?:my\s+)?contribution)\b/i.test(clean)) {
+    const cents = parseTargetUsdAmountCents(clean);
     if (!cents) return null;
     return {
       kind: "updatable",
@@ -91,7 +126,7 @@ export function detectChatGovernedEdit(message: string): DetectedChatGovernedEdi
 
   // 3. Home goal target amount update
   if (/\b((?:home|house|down\s*payment)\s+goal\s+target|down\s*payment\s+target|savings?\s+goal\s+target|goal\s+target)\b/i.test(clean)) {
-    const cents = parseUsdAmountCents(clean);
+    const cents = parseTargetUsdAmountCents(clean);
     if (!cents) return null;
     return {
       kind: "updatable",
@@ -111,6 +146,7 @@ export function detectChatGovernedEdit(message: string): DetectedChatGovernedEdi
 export interface ChatGovernedEditDeps {
   approvalStore: ApprovalStore;
   systemConfig: SystemConfigStore;
+  goalStore?: CustomerGoalStore;
   opsStore?: OpsIncidentStore;
   salesStore?: SalesDealStore;
   writeAudit: WriteAuditStore;
@@ -172,6 +208,7 @@ export function runChatGovernedEdit(input: {
     {
       approvalStore: deps.approvalStore,
       systemConfig: deps.systemConfig,
+      goalStore: deps.goalStore,
       opsStore: deps.opsStore,
       salesStore: deps.salesStore,
       writeAudit: deps.writeAudit,

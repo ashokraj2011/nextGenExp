@@ -682,6 +682,7 @@ export class ExperienceService {
               deps: {
                 approvalStore: domainTools.approvalStore,
                 systemConfig: domainTools.systemConfig,
+                goalStore: domainTools.goalStore,
                 opsStore: domainTools.opsStore,
                 salesStore: domainTools.salesStore,
                 writeAudit: domainTools.writeAudit,

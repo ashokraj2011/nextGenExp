@@ -157,7 +157,7 @@ export async function runSketchToUi(
         const saved = goal.history.at(-1)?.savedCents ?? 0;
         const pct = Math.min(100, Math.round((saved / Math.max(goal.targetCents, 1)) * 100));
         liveMetrics.push({ label: "Home Goal Progress", value: `${pct}%`, delta: formatPortfolioAmount(saved) });
-        if (!widget.goal && goal.targetCents > 0) {
+        if (goal.targetCents > 0) {
           nodes.push({
             type: "progress",
             label: "Home Down-Payment Goal",
@@ -193,13 +193,8 @@ export async function runSketchToUi(
     }
   }
 
-  // Merge live verified metrics first, then any sketched metrics — strictly capped at 4 (dynamicMetricsNodeSchema.max(4))
-  const combinedMetrics = [
-    ...liveMetrics,
-    ...(widget.metrics ?? []).filter(
-      (m) => m.label?.trim() && m.value?.trim() && !liveMetrics.some((live) => live.label.toLowerCase() === m.label.toLowerCase()),
-    ),
-  ]
+  // Verified KPI metrics ONLY — never mix unverified sketch/model example numbers into verified account metrics!
+  const verifiedMetrics = liveMetrics
     .slice(0, 4)
     .map((m) => ({
       label: clip(m.label, 48),
@@ -207,20 +202,15 @@ export async function runSketchToUi(
       ...(m.delta?.trim() ? { delta: clip(m.delta, 32) } : {}),
     }));
 
-  if (combinedMetrics.length > 0) {
-    nodes.unshift({ type: "metrics", items: combinedMetrics });
+  if (verifiedMetrics.length > 0) {
+    nodes.unshift({ type: "metrics", items: verifiedMetrics });
   }
 
-  if (widget.goal && !wantsIndustryHoldings && widget.goal.target > 0) {
-    nodes.push({
-      type: "progress",
-      label: clip(widget.goal.unitLabel || widget.title || "Goal Progress", 160),
-      current: Math.max(0, Number(widget.goal.saved) || 0),
-      target: Math.max(1, Number(widget.goal.target) || 1),
-      currentDisplay: clip(usd.format(Math.max(0, Number(widget.goal.saved) || 0)), 32),
-      targetDisplay: clip(usd.format(Math.max(1, Number(widget.goal.target) || 1)), 32),
-    });
-  }
+  // Capture any additional non-verified labels sketched by the user/model separately as illustrative notes only
+  const sketchMetricLabels = (widget.metrics ?? [])
+    .filter((m) => m.label?.trim() && !liveMetrics.some((live) => live.label.toLowerCase() === m.label.toLowerCase()))
+    .map((m) => clip(m.label, 48))
+    .slice(0, 4);
 
   if (widget.sliders?.length) {
     const validIds = ["amount", "monthly", "rate", "years"] as const;
@@ -246,7 +236,7 @@ export async function runSketchToUi(
     if (normalizedSliders.length > 0) {
       nodes.push({
         type: "sliders",
-        title: "Interactive What-If Controls",
+        title: "Interactive What-If Controls (Illustrative)",
         formula: "compound_monthly",
         resultLabel: "Projected Outcome",
         inputs: normalizedSliders,
@@ -279,13 +269,25 @@ export async function runSketchToUi(
     }
   }
 
-  if (widget.body?.trim()) {
+  const noteParts: string[] = [];
+  if (widget.body?.trim()) noteParts.push(widget.body.trim());
+  if (sketchMetricLabels.length > 0) {
+    noteParts.push(
+      `Additional sketched sections (${sketchMetricLabels.join(", ")}) are shown as layout notes only — unverified sketch figures are not mixed into live account metrics.`,
+    );
+  }
+  if (noteParts.length > 0) {
     nodes.push({
       type: "callout",
       tone: "info",
-      title: generated.source === "copilot_vision" ? "Interpreted from your sketch" : "Generated from your sketch",
-      body: clip(widget.body, 600),
+      title: generated.source === "copilot_vision" ? "Sketch Layout Notes (Illustrative)" : "Sketch Layout Notes",
+      body: clip(noteParts.join(" "), 600),
     });
+  }
+
+  const hasVerifiedLiveData = verifiedMetrics.length > 0 || nodes.some((n) => n.type === "piechart" || n.type === "table" || n.type === "progress");
+  if (!hasVerifiedLiveData) {
+    dataSource = "Sketch layout only (no live account data bound)";
   }
 
   // Strictly enforce dynamicCanvasSchema node bounds (1..6)

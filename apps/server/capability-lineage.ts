@@ -27,6 +27,7 @@ import {
 } from "../../packages/contracts/capability-lineage";
 import type { ApprovalStore } from "./approval-store";
 import type { ApprovalDispatcher } from "./approval-dispatcher";
+import type { CustomerGoalStore } from "./goal-store";
 import type { IntegrationTaskStore } from "./integration-tasks";
 import type { OpsIncidentStore } from "./ops-store";
 import type { SalesDealStore } from "./sales-store";
@@ -48,6 +49,7 @@ export interface CapabilityLineageDeps {
   integrationTasks: IntegrationTaskStore;
   approvalStore: ApprovalStore;
   systemConfig?: SystemConfigStore;
+  goalStore?: CustomerGoalStore;
   opsStore?: OpsIncidentStore;
   salesStore?: SalesDealStore;
   writeAudit?: WriteAuditStore;
@@ -1026,7 +1028,7 @@ function applyActualDomainMutation(input: {
   payload: Record<string, unknown>;
   actor: string;
   approvalId?: string;
-}, deps: Pick<CapabilityLineageDeps, "opsStore" | "salesStore" | "writeAudit">): {
+}, deps: Pick<CapabilityLineageDeps, "goalStore" | "opsStore" | "salesStore" | "writeAudit">): {
   sfieldRunId: string;
   summary: string;
   responsePreview: string;
@@ -1045,7 +1047,36 @@ function applyActualDomainMutation(input: {
     executedBy: input.actor,
   };
 
-  if (input.domainId === "it_ops" && deps.opsStore) {
+  if (input.domainId === "wealth" && deps.goalStore) {
+    const monthlyContributionCents = typeof input.payload.monthlyContributionCents === "number" && input.payload.monthlyContributionCents > 0
+      ? Math.round(input.payload.monthlyContributionCents)
+      : (/contribution/i.test(input.toolRef) || /contribution/i.test(input.action))
+        && typeof input.payload.amountCents === "number" && input.payload.amountCents > 0
+        ? Math.round(input.payload.amountCents)
+        : undefined;
+    const targetCents = typeof input.payload.targetCents === "number" && input.payload.targetCents > 0
+      ? Math.round(input.payload.targetCents)
+      : (/target/i.test(input.toolRef) || /target/i.test(input.action))
+        && typeof input.payload.amountCents === "number" && input.payload.amountCents > 0
+        ? Math.round(input.payload.amountCents)
+        : undefined;
+    if (monthlyContributionCents !== undefined || targetCents !== undefined) {
+      const saved = deps.goalStore.upsertHomeGoal(input.recordId, {
+        ...(monthlyContributionCents !== undefined ? { monthlyContributionCents } : {}),
+        ...(targetCents !== undefined ? { targetCents } : {}),
+      });
+      summary = `Saved ${saved.name} for ${input.recordId} (monthly contribution: $${Math.round(saved.monthlyContributionCents / 100).toLocaleString("en-US")}/mo, target: $${Math.round(saved.targetCents / 100).toLocaleString("en-US")}) via ${input.toolRef}.`;
+      previewObj = {
+        ok: true,
+        goalId: saved.id,
+        personaId: saved.personaId,
+        monthlyContributionCents: saved.monthlyContributionCents,
+        targetCents: saved.targetCents,
+        savedCents: saved.savedCents,
+        executedBy: input.actor,
+      };
+    }
+  } else if (input.domainId === "it_ops" && deps.opsStore) {
     const target = deps.opsStore.findById(input.recordId) ?? deps.opsStore.primaryIncident();
     const note = typeof input.payload.note === "string" && input.payload.note.trim() ? input.payload.note.trim() : `Updated via ${input.toolRef}`;
     const decision = /rollback/i.test(input.action) || /rollback/i.test(String(input.payload.action ?? ""))
@@ -1103,7 +1134,7 @@ function applyActualDomainMutation(input: {
  */
 export function executeGovernedUpdate(
   input: GovernedUpdateRequest,
-  deps: Pick<CapabilityLineageDeps, "approvalStore" | "systemConfig" | "opsStore" | "salesStore" | "writeAudit"> & {
+  deps: Pick<CapabilityLineageDeps, "approvalStore" | "systemConfig" | "goalStore" | "opsStore" | "salesStore" | "writeAudit"> & {
     dispatcher?: ApprovalDispatcher;
     origin?: string;
   },
@@ -1200,7 +1231,7 @@ export function executeGovernedUpdate(
  */
 export function decideGovernedApproval(
   input: GovernedApprovalDecision,
-  deps: Pick<CapabilityLineageDeps, "approvalStore" | "opsStore" | "salesStore" | "writeAudit"> & {
+  deps: Pick<CapabilityLineageDeps, "approvalStore" | "goalStore" | "opsStore" | "salesStore" | "writeAudit"> & {
     dispatcher?: ApprovalDispatcher;
   },
   operatorName: string,
@@ -1209,8 +1240,12 @@ export function decideGovernedApproval(
   if (!existing) {
     return { ok: false, status: 404, code: "approval_not_found", message: `Approval ${input.approvalId} not found.` };
   }
-  const resolvedApprover = existing.payload?._resolvedApprover as ResolvedApprover | undefined;
-  const actor = input.actor?.trim() || resolvedApprover?.name || operatorName;
+  // Always attribute decisions to the actual deciding operator (never the assigned resolvedApprover).
+  // Only allow explicit input.actor in local demo mode (operatorName === "local-operator") when supplied.
+  const authenticatedOperator = operatorName.trim();
+  const actor = authenticatedOperator && authenticatedOperator !== "local-operator"
+    ? authenticatedOperator
+    : (input.actor?.trim() || authenticatedOperator || "operator");
 
   const decided = deps.approvalStore.decide(input.approvalId, {
     decision: input.decision,

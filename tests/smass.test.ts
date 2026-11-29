@@ -1401,7 +1401,8 @@ test("UX -> Data Model -> Tools lineage distinguishes SELECT vs UPDATE, feeds Dy
   });
   assert.equal(approved.ok, true);
   assert.equal(approved.approval.status, "executed");
-  assert.equal(approved.approval.decidedBy, "Priya Nair");
+  // Audit trail must record the actual authenticated operator who decided ("Author A"), not spoofed body actor / assigned reviewer
+  assert.equal(approved.approval.decidedBy, "Author A");
   assert.ok(approved.approval.executionResult?.sfieldRunId.startsWith("run_upd_"));
 
   // Stage a second gated update (Wealth transfer) and Deny it

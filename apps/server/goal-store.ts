@@ -79,12 +79,17 @@ export class CustomerGoalStore {
   }
 
   list(personaId: string): CustomerGoalRecord[] {
-    const custom = this.load().filter((g) => g.personaId === personaId);
+    const persisted = this.load().filter((g) => g.personaId === personaId);
+    const builtInId = `builtin-home-${personaId}`;
+    const persistedBuiltIn = persisted.find((g) => g.id === builtInId);
+    const custom = persisted.filter((g) => g.id !== builtInId);
     const profile = findProfileById(personaId);
     const builtIn: CustomerGoalRecord[] = [];
-    if (profile && profile.homeGoalTargetCents > 0) {
+    if (persistedBuiltIn) {
+      builtIn.push(persistedBuiltIn);
+    } else if (profile && profile.homeGoalTargetCents > 0) {
       builtIn.push({
-        id: `builtin-home-${personaId}`,
+        id: builtInId,
         personaId,
         name: "Home Down Payment",
         category: "home",
@@ -98,6 +103,46 @@ export class CustomerGoalStore {
       });
     }
     return [...builtIn, ...custom.sort((a, b) => b.updatedAt - a.updatedAt)];
+  }
+
+  getHomeGoal(personaId: string): CustomerGoalRecord | null {
+    const builtInId = `builtin-home-${personaId}`;
+    return this.load().find((g) => g.id === builtInId && g.personaId === personaId) ?? null;
+  }
+
+  upsertHomeGoal(personaId: string, patch: UpdateGoalInput, now = Date.now()): CustomerGoalRecord {
+    const rows = this.load();
+    const builtInId = `builtin-home-${personaId}`;
+    const idx = rows.findIndex((g) => g.id === builtInId && g.personaId === personaId);
+    const profile = findProfileById(personaId);
+    const base: CustomerGoalRecord = idx !== -1
+      ? rows[idx]!
+      : {
+          id: builtInId,
+          personaId,
+          name: "Home Down Payment",
+          category: "home",
+          targetCents: profile && profile.homeGoalTargetCents > 0 ? profile.homeGoalTargetCents : 5_000_000,
+          savedCents: profile ? profile.homeGoalSavedCents : 0,
+          monthlyContributionCents: goalFixture.monthlyContributionCents,
+          targetDate: "2028-06-01",
+          createdAt: now,
+          updatedAt: now,
+          builtIn: true,
+        };
+    const next: CustomerGoalRecord = {
+      ...base,
+      ...(patch.name?.trim() ? { name: patch.name.trim().slice(0, 64) } : {}),
+      ...(typeof patch.targetCents === "number" ? { targetCents: Math.max(10_000, Math.round(patch.targetCents)) } : {}),
+      ...(typeof patch.savedCents === "number" ? { savedCents: Math.max(0, Math.round(patch.savedCents)) } : {}),
+      ...(typeof patch.monthlyContributionCents === "number" ? { monthlyContributionCents: Math.max(0, Math.round(patch.monthlyContributionCents)) } : {}),
+      ...(patch.targetDate?.trim() ? { targetDate: patch.targetDate.trim() } : {}),
+      updatedAt: now,
+      builtIn: true,
+    };
+    const updated = idx !== -1 ? rows.map((r, i) => (i === idx ? next : r)) : [next, ...rows];
+    this.persist(updated);
+    return next;
   }
 
   create(input: CreateGoalInput, now = Date.now()): CustomerGoalRecord {

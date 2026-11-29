@@ -68,6 +68,7 @@ import { generateWidgetFromMultimodal } from "../dynamic-ui-generator";
 import type { EvalRunnerStore } from "../eval-runner";
 import { simulateCustomerEvent } from "../event-simulator";
 import type { GatewaySettings } from "../gateway";
+import type { CustomerGoalStore } from "../goal-store";
 import {
   systemConfigBundleSchema,
   systemConfigKindSchema,
@@ -187,6 +188,7 @@ export interface AdminStudioRouteDeps {
   };
   portfolioSnapshots: PortfolioSnapshotProvider;
   goalProgressProvider: GoalProgressProvider;
+  goalStore?: CustomerGoalStore;
   recommendationRegistry: RecommendationProviderRegistry;
   opsStore: OpsIncidentStore;
   salesStore: SalesDealStore;
@@ -230,7 +232,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
   const {
     req, res, url, origin, resource, id, operation, method, principalId, viewer, inspectorEnabled,
     store, runtime, gateway, dataDir, experience, registry, membership, portfolioSnapshots,
-    goalProgressProvider, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
+    goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
     approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
     integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, now, json, body,
@@ -983,7 +985,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const input = await body(req, governedUpdateRequestSchema, 16 * 1024);
     const outcome = executeGovernedUpdate(
       input,
-      { approvalStore, systemConfig, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
+      { approvalStore, systemConfig, goalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
       requireOperator(),
     );
     json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
@@ -993,7 +995,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const input = await body(req, governedApprovalDecisionSchema, 8 * 1024);
     const outcome = decideGovernedApproval(
       input,
-      { approvalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher },
+      { approvalStore, goalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher },
       requireOperator(),
     );
     if (!outcome.ok) throw new ApiError(outcome.status, outcome.code, outcome.message);
@@ -1097,6 +1099,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
           identityRbac,
           secretVault,
           approvalStore,
+          goalStore,
           opsStore,
           salesStore,
           writeAudit,

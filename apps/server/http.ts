@@ -302,7 +302,27 @@ export async function startApp(options: Options) {
   const sessionCookie = tenantCookie(providerCookie);
   const sessionPattern = new RegExp("(?:^|;\\s*)" + sessionCookie + "=(local_[a-f0-9]{32})(?:;|$)");
   const portfolioSnapshots = options.portfolioSnapshots ?? fixturePortfolioSnapshotProvider;
-  const goalProgressProvider = options.goalProgressProvider ?? fixtureGoalProgressProvider;
+  const goalStore = new CustomerGoalStore(tenantDataDirectory(options.dataDir));
+  const baseGoalProgressProvider = options.goalProgressProvider ?? fixtureGoalProgressProvider;
+  const overlayGoalOverride = (
+    personaId: string | undefined,
+    base: Awaited<ReturnType<GoalProgressProvider["read"]>>,
+  ): Awaited<ReturnType<GoalProgressProvider["read"]>> => {
+    if (!base || !personaId) return base;
+    const override = goalStore.getHomeGoal(personaId);
+    if (!override) return base;
+    return {
+      ...base,
+      monthlyContributionCents: override.monthlyContributionCents,
+      targetCents: override.targetCents,
+    };
+  };
+  const goalProgressProvider: GoalProgressProvider = {
+    async read(mid, signal) {
+      const base = await baseGoalProgressProvider.read(mid, signal);
+      return overlayGoalOverride(profileStore.findByMid(mid)?.personaId, base);
+    },
+  };
   const recommendationRegistry = new RecommendationProviderRegistry(
     options.recommendationProviders ?? [
       createTreatmentSelectorRecommendationProvider(options.tsAdapterFactory ?? createDefaultTsAdapterFactory()),
@@ -312,10 +332,11 @@ export async function startApp(options: Options) {
     return Promise.all(profileStore.list().filter(({ personaId }) => allowed(personaId)).map(async ({
       personaId, displayName, allowedScenarios, beneficiaryStatus, accountFundingStatus, syntheticMid, notes,
     }) => {
-      const [portfolio, homeGoal] = await Promise.all([
+      const [portfolio, rawHomeGoal] = await Promise.all([
         (personaId === selected ? portfolioSnapshots : fixturePortfolioSnapshotProvider).read(syntheticMid),
         (personaId === selected ? goalProgressProvider : fixtureGoalProgressProvider).read(syntheticMid),
       ]);
+      const homeGoal = overlayGoalOverride(personaId, rawHomeGoal);
       const confirmation = store.axe.portalConfirmation(syntheticMid);
       return {
         personaId, displayName, allowedScenarios,
@@ -490,7 +511,6 @@ export async function startApp(options: Options) {
     systemConfig,
   });
   runtime?.setSmassBridge(sphotonCatalog);
-  const goalStore = new CustomerGoalStore(tenantDataDirectory(options.dataDir));
   workflowEngine.setIntegrationService(integrationService);
   const gatewayView = () => gatewayConfig.view(options.gateway, Boolean(options.onGatewayActivated), options.launchGatewaySource);
   const restartGateway = () => {
@@ -1198,7 +1218,7 @@ export async function startApp(options: Options) {
     if (await handleAdminStudioRoutes({
       req, res, url, origin, resource, id, operation, method, principalId, viewer, inspectorEnabled,
       store, runtime, gateway: options.gateway ?? null, dataDir: options.dataDir, experience,
-      registry, membership, portfolioSnapshots, goalProgressProvider, recommendationRegistry, opsStore, salesStore,
+      registry, membership, portfolioSnapshots, goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore,
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
       omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
@@ -1218,7 +1238,7 @@ export async function startApp(options: Options) {
           actor: verified.payload.approverName,
           comment: `Decided via HMAC-signed 1-click callback link`,
         },
-        { approvalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher },
+        { approvalStore, goalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher },
         verified.payload.approverName,
       );
       if (!outcome.ok) throw new ApiError(outcome.status, outcome.code, outcome.message);
@@ -1278,7 +1298,7 @@ export async function startApp(options: Options) {
       }
       const outcome = executeGovernedUpdate(
         { ...input, requestedBy: resolvedActor },
-        { approvalStore, systemConfig, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
+        { approvalStore, systemConfig, goalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
         resolvedActor,
       );
       return json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
@@ -1471,9 +1491,34 @@ export async function startApp(options: Options) {
     }
     if (resource === "sketch-to-ui" && !id && method === "POST") {
       const input = await body(req, sketchToUiRequestSchema, 5_500_000);
-      const personaId = input.personaId ?? demo.defaultPersonaId;
+      // 1. Verify conversation ownership, workspace domain, and customer profile BEFORE reading any account data
+      let conv: ReturnType<typeof store.conversation> | undefined;
+      let effectiveDomainId = input.domainId;
+      let effectivePersonaId: string;
+      if (input.conversationId) {
+        conv = store.conversation(input.conversationId, principalId, viewer);
+        requireThread(conv);
+        if (input.domainId && input.domainId !== conv.domainId) {
+          throw new ApiError(403, "conversation_scope_mismatch", "Requested workspace does not match this conversation.");
+        }
+        if (conv.domainId === "wealth" && input.personaId && input.personaId !== conv.personaId) {
+          throw new ApiError(403, "conversation_scope_mismatch", "Requested customer profile does not match this conversation.");
+        }
+        effectiveDomainId = conv.domainId;
+        effectivePersonaId = conv.personaId;
+      } else {
+        effectivePersonaId = effectiveDomainId === "wealth"
+          ? (input.personaId ?? selectedProfile ?? demo.defaultPersonaId)
+          : requireOperator();
+        requireChatDomain(effectiveDomainId, effectivePersonaId);
+        if (effectiveDomainId === "wealth" && !profileStore.findByPersonaId(effectivePersonaId)) {
+          throw new ApiError(400, "demo_scope_invalid", "Select an available customer profile.");
+        }
+      }
+
+      // 2. Only now read verified data strictly for the authorized domain & customer profile
       const result = await runSketchToUi(
-        { ...input, personaId },
+        { ...input, domainId: effectiveDomainId, personaId: effectivePersonaId },
         {
           gateway: options.gateway ?? null,
           dataDir: options.dataDir,
@@ -1485,20 +1530,16 @@ export async function startApp(options: Options) {
           now,
         },
       );
-      let conv = input.conversationId
-        ? (() => {
-            try { return store.conversation(input.conversationId, principalId, viewer); } catch { return undefined; }
-          })()
-        : undefined;
+
       if (!conv) {
-        const userId = input.domainId === "wealth" ? personaId : (operator ?? principalId);
+        const userId = effectiveDomainId === "wealth" ? effectivePersonaId : (operator ?? principalId);
         conv = store.createConversation(
           principalId,
-          personaId,
+          effectivePersonaId,
           demo.defaultScenarioId,
           now(),
           undefined,
-          input.domainId,
+          effectiveDomainId,
           userId,
         );
       }

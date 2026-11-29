@@ -29,6 +29,7 @@ import type { ApprovalStore } from "./approval-store";
 import { decideGovernedApproval } from "./capability-lineage";
 import { callConfiguredLlmJson } from "./dynamic-ui-generator";
 import type { GatewaySettings } from "./gateway";
+import type { CustomerGoalStore } from "./goal-store";
 import type { IdentityRbacService } from "./identity-rbac";
 import { looksLikeCurlCommand, parseCurlToIntegrationDraft } from "./integration-curl";
 import type { IntegrationTaskStore } from "./integration-tasks";
@@ -51,6 +52,7 @@ export interface SystemCopilotDeps {
   identityRbac?: IdentityRbacService;
   secretVault?: SecretVault;
   approvalStore?: ApprovalStore;
+  goalStore?: CustomerGoalStore;
   opsStore?: OpsIncidentStore;
   salesStore?: SalesDealStore;
   writeAudit?: WriteAuditStore;
@@ -388,7 +390,28 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
   }
 
   // 5. Switch Auth Mode: POC Demo Mode (all auth/RBAC OFF) <-> Enterprise Enforced
-  if (deps.identityRbac && /\b(poc\s*demo|demo\s*mode|disable\s+auth|switch\s+off\s+auth|turn\s+off\s+auth|bypass\s+auth)\b/.test(lower)) {
+  // Guard against help/explanation questions ("What is demo mode?", "Is demo mode enabled?")
+  // so asking about demo mode NEVER disables access checks.
+  const isAuthHelpQuestion =
+    /^\s*(?:what\s+(?:is|are|does)|explain|describe|tell\s+me\s+about|how\s+(?:does|do)|is\s+(?:poc\s*)?demo\s*mode|is\s+(?:enterprise\s+)?auth|are\s+auth|check\s+(?:if|whether)|status\s+of)/i.test(lower)
+    || (message.trim().endsWith("?") && !/^\s*(?:can|could|would|please)\s+(?:you\s+)?(?:switch|enable|disable|turn|enforce|activate|enter|set)\b/i.test(lower));
+
+  if (deps.identityRbac && isAuthHelpQuestion && /\b(poc\s*demo|demo\s*mode|enterprise\s*auth|auth\s*mode|access\s*checks?)\b/.test(lower)) {
+    const security = deps.identityRbac.view();
+    return {
+      reply: `**POC Demo Mode** switches off Workforce SSO, Customer CIAM, and RBAC checks for local demos, whereas **Enterprise Enforced Mode** enforces dual-plane auth and RBAC on every request. Current mode: **${security.pocDemoActive ? "POC Demo Mode (Auth OFF)" : "Enterprise Enforced"}** — no settings were changed.`,
+      cards: [{ kind: "identity_security", security }],
+      suggestedPrompts: [security.pocDemoActive ? "Enable enterprise auth enforcement" : "Switch to POC demo mode", "Show identity and vault"],
+    };
+  }
+  if (
+    deps.identityRbac
+    && !isAuthHelpQuestion
+    && (
+      /\b(switch\s+to|enable|turn\s+on|activate|enter|use|set\s+(?:auth\s+)?mode\s+to)\s+(?:the\s+)?(?:poc\s*)?demo(?:\s*mode)?\b/.test(lower)
+      || /\b(disable|switch\s+off|turn\s+off|bypass)\s+(?:enterprise\s+)?auth\b/.test(lower)
+    )
+  ) {
     const security = deps.identityRbac.setAuthMode("poc_demo", operatorName);
     return {
       reply: "Switched to **POC Demo Mode** — all Workforce SSO, Customer CIAM, and RBAC checks are switched **OFF** for frictionless demos (recorded in `system_entities` with revision history).",
@@ -396,7 +419,11 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
       suggestedPrompts: ["Enable enterprise auth enforcement", "Show UX to data model to tools lineage", "Show system catalog"],
     };
   }
-  if (deps.identityRbac && /\b(enforce\s+(?:enterprise\s+)?auth|enable\s+(?:enterprise\s+)?auth|enforce\s+(?:sso|rbac)|strict\s+auth|turn\s+on\s+auth)\b/.test(lower)) {
+  if (
+    deps.identityRbac
+    && !isAuthHelpQuestion
+    && /\b(enforce\s+(?:enterprise\s+)?auth|enable\s+(?:enterprise\s+)?auth|enforce\s+(?:sso|rbac)|switch\s+to\s+(?:enterprise\s+)?enforced|strict\s+auth|turn\s+on\s+auth)\b/.test(lower)
+  ) {
     const security = deps.identityRbac.setAuthMode("enforced", operatorName);
     return {
       reply: "Switched to **Enterprise Enforced Mode** — dual-plane **Workforce SSO** (Control Plane + Internal Workspaces) and **Customer CIAM / Host JWT** (External Wealth Chat) + RBAC isolation are now **ACTIVE**.",
@@ -542,6 +569,7 @@ function handleSingleClause(message: string, deps: SystemCopilotDeps): SystemCop
         { approvalId, decision, comment },
         {
           approvalStore: deps.approvalStore,
+          goalStore: deps.goalStore,
           opsStore: deps.opsStore,
           salesStore: deps.salesStore,
           writeAudit: deps.writeAudit,
