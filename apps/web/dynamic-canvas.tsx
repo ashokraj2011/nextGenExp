@@ -1,8 +1,10 @@
-import { useId, useMemo, useState } from "react";
+import { useContext, useId, useMemo, useState } from "react";
 import { ArrowUpRight, BookmarkPlus, Check, CheckCircle2, Clock, Database, Plus, RotateCcw, ShieldAlert, Sparkles, Target, Trash2, XCircle } from "lucide-react";
 import type { DynamicCanvasNode, DynamicCanvasProps } from "../../packages/contracts/dynamic-canvas";
 import type { WidgetDraft } from "../../packages/contracts/widget";
 import { api } from "./api";
+import { LiveCardHandoffContext } from "./chat/card-motion";
+import { ReplyBlueprint, useProgressiveCount } from "./chat/smooth-surface";
 import { notifyDomainDataUpdated } from "./domain-pack-ui";
 import { PublicationReviewDetails } from "./publication-review-details";
 import { TradeTicketNode } from "./trade-ticket";
@@ -949,6 +951,8 @@ function canvasToWidgetDraft(props: DynamicCanvasProps): WidgetDraft {
 }
 
 export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (prompt: string) => void; onAction?: (id: string) => void }) {
+  const { live } = useContext(LiveCardHandoffContext);
+  const visibleNodeCount = useProgressiveCount(props.nodes.length, live, 115);
   const titleId = useId();
   const authored = props.generatedBy === "authored";
   const [savedState, setSavedState] = useState<"idle" | "saving" | "saved" | "error">("idle");
@@ -1057,10 +1061,15 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
         </div>
       ) : null}
       <div className="dyn-canvas-nodes">
-        {props.nodes.map((node, idx) => {
+        {props.nodes.slice(0, visibleNodeCount).map((node, idx) => {
+          const wrap = (content: React.ReactNode) => (
+            <div key={idx} className="dyn-canvas-node">
+              {content}
+            </div>
+          );
           if (node.type === "metrics") {
-            return (
-              <dl key={idx} className="dyn-metrics-grid">
+            return wrap(
+              <dl className="dyn-metrics-grid">
                 {node.items.map((item) => (
                   <div key={item.label}>
                     <dt>{item.label}</dt>
@@ -1075,8 +1084,8 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
           }
           if (node.type === "table") {
             const rowActions = authored ? node.rowActionIds : undefined;
-            return (
-              <div key={idx} className="dyn-table-wrap">
+            return wrap(
+              <div className="dyn-table-wrap">
                 {node.caption && <h4>{node.caption}</h4>}
                 <table className="dyn-table">
                   <thead>
@@ -1105,8 +1114,8 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
           }
           if (node.type === "barchart") {
             const max = Math.max(...node.bars.map((b) => b.value), 1);
-            return (
-              <div key={idx} className="dyn-barchart">
+            return wrap(
+              <div className="dyn-barchart">
                 {node.title && <h4>{node.title}</h4>}
                 <ul className="dyn-bar-list">
                   {node.bars.map((bar) => (
@@ -1124,13 +1133,13 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
               </div>
             );
           }
-          if (node.type === "piechart") return <PieChartNode key={idx} node={node} onFollowUp={props.onFollowUp} />;
-          if (node.type === "bubblechart") return <BubbleChartNode key={idx} node={node} onFollowUp={props.onFollowUp} />;
-          if (node.type === "goal_creator") return <GoalCreatorNode key={idx} node={node} onFollowUp={props.onFollowUp} />;
+          if (node.type === "piechart") return wrap(<PieChartNode node={node} onFollowUp={props.onFollowUp} />);
+          if (node.type === "bubblechart") return wrap(<BubbleChartNode node={node} onFollowUp={props.onFollowUp} />);
+          if (node.type === "goal_creator") return wrap(<GoalCreatorNode node={node} onFollowUp={props.onFollowUp} />);
           if (node.type === "progress") {
             const pct = Math.min(100, Math.round((node.current / Math.max(node.target, 1)) * 100));
-            return (
-              <div key={idx} className="dyn-progress">
+            return wrap(
+              <div className="dyn-progress">
                 <div className="dyn-progress-head">
                   <span>{node.label}</span>
                   <strong>{pct}%</strong>
@@ -1145,10 +1154,10 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
               </div>
             );
           }
-          if (node.type === "sliders") return <SliderCalculatorNode key={idx} node={node} />;
+          if (node.type === "sliders") return wrap(<SliderCalculatorNode node={node} />);
           if (node.type === "comparison") {
-            return (
-              <div key={idx} className="compare-grid">
+            return wrap(
+              <div className="compare-grid">
                 {node.columns.map((col) => (
                   <section key={col.title} className="compare-column">
                     <h4>{col.title}</h4>
@@ -1160,19 +1169,20 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
               </div>
             );
           }
-          if (node.type === "checklist") return <ChecklistNode key={idx} node={node} />;
-          if (node.type === "form") return <DynamicFormNode key={idx} node={node} onFollowUp={props.onFollowUp} />;
-          if (node.type === "approval") return <ApprovalNode key={idx} node={node} onFollowUp={props.onFollowUp} />;
-          if (node.type === "timeline") return <TimelineNode key={idx} node={node} />;
-          if (node.type === "trade_ticket") return <TradeTicketNode key={idx} node={node} onFollowUp={props.onFollowUp} />;
-          if (node.type === "workflow_runner") return <WorkflowRunnerNode key={idx} node={node} />;
-          return (
-            <div key={idx} className={"dyn-callout dyn-callout-" + node.tone}>
+          if (node.type === "checklist") return wrap(<ChecklistNode node={node} />);
+          if (node.type === "form") return wrap(<DynamicFormNode node={node} onFollowUp={props.onFollowUp} />);
+          if (node.type === "approval") return wrap(<ApprovalNode node={node} onFollowUp={props.onFollowUp} />);
+          if (node.type === "timeline") return wrap(<TimelineNode node={node} />);
+          if (node.type === "trade_ticket") return wrap(<TradeTicketNode node={node} onFollowUp={props.onFollowUp} />);
+          if (node.type === "workflow_runner") return wrap(<WorkflowRunnerNode node={node} />);
+          return wrap(
+            <div className={"dyn-callout dyn-callout-" + node.tone}>
               {node.title && <strong>{node.title}</strong>}
               <p>{node.body}</p>
             </div>
           );
         })}
+        {visibleNodeCount < props.nodes.length && <ReplyBlueprint compact />}
       </div>
 
       {!authored && (() => {

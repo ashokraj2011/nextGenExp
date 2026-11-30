@@ -795,7 +795,7 @@ export function AssistantMessage() {
           )}
           <LiveReplyContext.Provider value={isLiveReply}>
             <LiveCardHandoffContext.Provider value={handoffContext}>
-              <SmoothResizeFrame live={isLiveReply}>
+              <SmoothResizeFrame live={isLiveReply} settled={turn.status === "completed"}>
                 <SmoothSurfaceHost live={isLiveReply}>
                   {!adminChat && turn.status === "working" && !turn.previewExperience && <ReplyLoading />}
                   {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}

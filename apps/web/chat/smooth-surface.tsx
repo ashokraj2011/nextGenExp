@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-function prefersReducedMotion(): boolean {
+export function prefersReducedMotion(): boolean {
   return (
     typeof window !== "undefined"
     && typeof window.matchMedia === "function"
@@ -9,65 +9,100 @@ function prefersReducedMotion(): boolean {
 }
 
 const LANDING_SELECTOR =
-  ".content-card, .dyn-canvas, .invoked-agent-card, .nba-companion-card, .chat-gov-edit-card, .continuity-card";
+  ".content-card, .dyn-canvas, .dyn-canvas-node, .invoked-agent-card, .nba-companion-card, .chat-gov-edit-card, .continuity-card";
 
 /**
- * Smoothly interpolates container height via `ResizeObserver` while a live reply
- * transitions from Blueprint placeholder → intro text → verified UI cards, then
- * releases back to `height: auto` after settling so popovers/focus rings never clip.
+ * Progressively reveals items 1 → total during live replies (115ms cadence) so
+ * multi-section cards paint top-to-bottom like streaming A2UI while `SmoothResizeFrame`
+ * glides the container taller for each landing section. Instant for historical turns.
+ */
+export function useProgressiveCount(total: number, live: boolean, stepMs = 115): number {
+  const active = live && total > 1 && !prefersReducedMotion();
+  const [count, setCount] = useState(() => (active ? 1 : total));
+
+  useEffect(() => {
+    if (!active) {
+      setCount(total);
+      return;
+    }
+    setCount((prev) => Math.min(Math.max(1, prev), total));
+    const timer = window.setInterval(() => {
+      setCount((curr) => {
+        if (curr >= total) {
+          window.clearInterval(timer);
+          return total;
+        }
+        return curr + 1;
+      });
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [active, total, stepMs]);
+
+  return active ? Math.min(count, total) : total;
+}
+
+/**
+ * Continuously holds an explicit numeric pixel `height` via `ResizeObserver` while a live
+ * reply is streaming/painting so CSS ALWAYS interpolates `number → number` (never `auto → number`,
+ * which browsers snap instantaneously). Releases back to `height: auto` once settled.
  */
 export function SmoothResizeFrame({
   live,
+  settled = false,
   className,
   children,
 }: {
   live: boolean;
+  settled?: boolean;
   className?: string;
   children: ReactNode;
 }) {
   const innerRef = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | null>(null);
-  const [gliding, setGliding] = useState(false);
-  const settleTimer = useRef<number | null>(null);
-  const lastHeight = useRef<number>(0);
+  const [locked, setLocked] = useState(false);
+  const [released, setReleased] = useState(false);
+  const releaseTimer = useRef<number | null>(null);
+  const active = live && !released && !prefersReducedMotion();
 
   useLayoutEffect(() => {
     const el = innerRef.current;
-    if (!el || !live || prefersReducedMotion() || typeof ResizeObserver === "undefined") {
+    if (!el || !active || typeof ResizeObserver === "undefined") {
       setHeight(null);
-      setGliding(false);
+      setLocked(false);
       return;
     }
 
-    const measure = () => {
-      const next = Math.ceil(el.offsetHeight);
-      if (next <= 0 || next === lastHeight.current) return;
-      const hadPrev = lastHeight.current > 0;
-      lastHeight.current = next;
-      if (hadPrev) {
-        setGliding(true);
-        setHeight(next);
-        if (settleTimer.current) window.clearTimeout(settleTimer.current);
-        settleTimer.current = window.setTimeout(() => {
-          setGliding(false);
-          setHeight(null);
-        }, 380);
-      }
+    const scheduleRelease = () => {
+      if (!settled) return;
+      if (releaseTimer.current) window.clearTimeout(releaseTimer.current);
+      releaseTimer.current = window.setTimeout(() => {
+        setLocked(false);
+        setHeight(null);
+        setReleased(true);
+      }, 650);
     };
 
-    lastHeight.current = Math.ceil(el.offsetHeight);
-    const ro = new ResizeObserver(measure);
+    const sync = () => {
+      const next = Math.ceil(el.offsetHeight);
+      if (next <= 0) return;
+      setLocked(true);
+      setHeight(next);
+      scheduleRelease();
+    };
+
+    sync();
+    const ro = new ResizeObserver(sync);
     ro.observe(el);
     return () => {
       ro.disconnect();
-      if (settleTimer.current) window.clearTimeout(settleTimer.current);
+      if (releaseTimer.current) window.clearTimeout(releaseTimer.current);
     };
-  }, [live]);
+  }, [active, settled]);
 
   return (
     <div
-      className={"cep-smooth-resize" + (gliding ? " is-gliding" : "") + (className ? ` ${className}` : "")}
-      style={gliding && height !== null ? { height: `${height}px` } : undefined}
+      className={"cep-smooth-resize" + (locked ? " is-gliding" : "") + (className ? ` ${className}` : "")}
+      style={locked && height !== null ? { height: `${height}px` } : undefined}
     >
       <div ref={innerRef} className="cep-smooth-resize-inner">
         {children}
@@ -78,8 +113,8 @@ export function SmoothResizeFrame({
 
 /**
  * Watches a live surface host with `MutationObserver` and stamps `data-surface-land=""`
- * on newly mounted real cards for ~950ms so CSS runs a smooth GPU-composited
- * scan-line clip-path wipe + soft blur resolve (never fires on historical reloads).
+ * on newly mounted real cards & progressive sections for ~960ms so CSS runs a smooth
+ * top-to-bottom clip-path curtain wipe + soft blur resolve (never fires on historical reloads).
  */
 export function SmoothSurfaceHost({
   live,
@@ -107,16 +142,14 @@ export function SmoothSurfaceHost({
       htmlEl.setAttribute("data-surface-land", "");
       const t = window.setTimeout(() => {
         htmlEl.removeAttribute("data-surface-land");
-      }, 960 + Math.min(staggerIdx, 4) * 70);
+      }, 960 + Math.min(staggerIdx, 4) * 65);
       timers.push(t);
     };
 
     const scanContainer = (root: ParentNode) => {
-      const cards = root.querySelectorAll(LANDING_SELECTOR);
-      cards.forEach((card, idx) => stamp(card, idx));
+      root.querySelectorAll(LANDING_SELECTOR).forEach((card, idx) => stamp(card, idx));
     };
 
-    // Stamp initial live cards immediately on mount
     scanContainer(host);
 
     if (typeof MutationObserver === "undefined") {
@@ -162,24 +195,26 @@ export function SmoothSurfaceHost({
  * traced smoothly via CSS Houdini `@property --cep-trace`, reserving card geometry
  * before verified widgets land so layout never jumps.
  */
-export function ReplyBlueprint() {
+export function ReplyBlueprint({ compact = false }: { compact?: boolean }) {
   return (
-    <div className="reply-skeleton reply-blueprint" aria-hidden="true">
+    <div className={"reply-skeleton reply-blueprint" + (compact ? " is-compact" : "")} aria-hidden="true">
       <svg className="blueprint-outline" preserveAspectRatio="none" aria-hidden="true">
         <rect x="1" y="1" width="calc(100% - 2px)" height="calc(100% - 2px)" rx="13" ry="13" />
       </svg>
       <div className="blueprint-inner">
         <span className="skeleton-title" />
-        <span className="skeleton-value" />
+        {!compact && <span className="skeleton-value" />}
         <div className="blueprint-kpi-row">
           <div className="blueprint-slot" />
           <div className="blueprint-slot" />
           <div className="blueprint-slot" />
         </div>
-        <div className="skeleton-detail">
-          <span />
-          <span />
-        </div>
+        {!compact && (
+          <div className="skeleton-detail">
+            <span />
+            <span />
+          </div>
+        )}
       </div>
     </div>
   );

@@ -25,7 +25,6 @@ import { InlineGovernedEditBar } from "./inline-governed-edit";
 import { GoalProgressDetails } from "./goal-progress";
 import { StreamingRichText } from "./live-grounding";
 import { LiveCardHandoffContext, staggerIndexStyle, useCardEntrance } from "./chat/card-motion";
-import { SmoothResizeFrame, SmoothSurfaceHost } from "./chat/smooth-surface";
 import { VerifiedProvenanceBadge } from "./verified-provenance";
 import { DepositConfirmation } from "./workspace-actions";
 
@@ -789,7 +788,6 @@ function CanonicalFallback({ experience, enabled }: { experience: ChatSurface; e
 function ExperiencePart({ data, preview = false }: { data: ChatSurface; preview?: boolean }) {
   const { experienceId, messages, expiresAt } = data;
   const controls = useContext(ExperienceControls);
-  const liveReply = useContext(LiveReplyContext);
   const [expired, setExpired] = useState(() => Date.now() >= expiresAt);
   useEffect(() => {
     const delay = expiresAt - Date.now();
@@ -810,15 +808,11 @@ function ExperiencePart({ data, preview = false }: { data: ChatSurface; preview?
     : [];
   return <SurfaceActions.Provider value={{ enabled, preview, experienceId, completedFunding, pendingPortfolio: Boolean(data.previewTurnId), balanceComparison, hiddenActionComponents }}>
     <LiveSimulationProvider>
-      <SmoothResizeFrame live={liveReply && !preview}>
-        <SmoothSurfaceHost live={liveReply && !preview}>
-          <SurfaceBoundary key={experienceId} fallback={<CanonicalFallback experience={data} enabled={enabled} />}>
-            <MountedSurface id={experienceId} input={messages[0]}
-              onAction={(envelope) => controls.followUp(experienceId, envelope)}
-              onRendered={() => controls.rendered(experienceId, false, data.previewTurnId)} />
-          </SurfaceBoundary>
-        </SmoothSurfaceHost>
-      </SmoothResizeFrame>
+      <SurfaceBoundary key={experienceId} fallback={<CanonicalFallback experience={data} enabled={enabled} />}>
+        <MountedSurface id={experienceId} input={messages[0]}
+          onAction={(envelope) => controls.followUp(experienceId, envelope)}
+          onRendered={() => controls.rendered(experienceId, false, data.previewTurnId)} />
+      </SurfaceBoundary>
     </LiveSimulationProvider>
   </SurfaceActions.Provider>;
 }

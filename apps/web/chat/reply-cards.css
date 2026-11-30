@@ -303,10 +303,19 @@
   position: relative;
 }
 
+.editorial-thread .reply-blueprint.is-compact {
+  min-height: 92px;
+  padding: 14px;
+}
+
+.reply-blueprint.is-compact .blueprint-slot {
+  height: 36px;
+}
+
 .cep-smooth-resize.is-gliding {
   overflow: clip;
   will-change: height;
-  transition: height 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: height 340ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .cep-smooth-resize-inner {
@@ -407,13 +416,13 @@
   .blueprint-slot:nth-child(2) { animation-delay: 140ms; }
   .blueprint-slot:nth-child(3) { animation-delay: 280ms; }
 
-  /* MutationObserver-stamped real card landing: top-to-bottom clip-path scan-wipe + blur resolve */
+  /* MutationObserver-stamped real card & section landing: full curtain scan-wipe + blur resolve */
   .cep-surface-host [data-surface-land] {
     will-change: clip-path, opacity, filter, transform;
     animation:
-      cep-scan-wipe 560ms cubic-bezier(0.22, 1, 0.36, 1) both,
-      cep-blur-resolve 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
-    animation-delay: calc(var(--land-index, 0) * 65ms);
+      cep-scan-wipe 640ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      cep-blur-resolve 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--land-index, 0) * 60ms);
   }
 
   /* Pure GPU left-to-right clip-wipe on inline SVG charts inside live replies */
@@ -425,17 +434,30 @@
     .goal-chart svg,
     .portfolio-allocation-bar
   ) {
-    animation: cep-chart-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
-    animation-delay: 120ms;
+    animation: cep-chart-sweep 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 130ms;
   }
 
-  /* Subtle staggered settle for KPI fact cells inside landing cards */
-  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card) {
-    animation: cep-tile-settle 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  /* Fluid left-to-right bar fill growth inside live bar charts & progress meters */
+  .cep-surface-host.is-live-surface .dyn-bar-track > span {
+    transform-origin: left center;
+    animation: cep-bar-grow 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 140ms;
   }
-  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card):nth-child(2) { animation-delay: 55ms; }
-  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card):nth-child(3) { animation-delay: 110ms; }
-  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card):nth-child(4) { animation-delay: 165ms; }
+
+  /* Staggered internal choreography on Portfolio & Dynamic KPI tiles */
+  .cep-surface-host [data-surface-land] :is(
+    .invoked-agent-fact,
+    .dyn-metric-card,
+    .dyn-metrics-grid > div,
+    .portfolio-values > div,
+    .portfolio-allocation > li
+  ) {
+    animation: cep-tile-settle 460ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card, .dyn-metrics-grid > div, .portfolio-values > div, .portfolio-allocation > li):nth-child(2) { animation-delay: 65ms; }
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card, .dyn-metrics-grid > div, .portfolio-values > div, .portfolio-allocation > li):nth-child(3) { animation-delay: 130ms; }
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card, .dyn-metrics-grid > div, .portfolio-values > div, .portfolio-allocation > li):nth-child(4) { animation-delay: 195ms; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -482,15 +504,15 @@
 }
 
 @keyframes cep-scan-wipe {
-  from { clip-path: inset(0 0 28% 0 round var(--card-radius-outer, 14px)); }
+  from { clip-path: inset(0 0 100% 0 round var(--card-radius-outer, 14px)); }
   to { clip-path: inset(0 0 0% 0 round var(--card-radius-outer, 14px)); }
 }
 
 @keyframes cep-blur-resolve {
   from {
     opacity: 0;
-    filter: blur(2.5px);
-    transform: translate3d(0, 8px, 0);
+    filter: blur(3px);
+    transform: translate3d(0, 10px, 0);
   }
   to {
     opacity: 1;
@@ -502,6 +524,11 @@
 @keyframes cep-chart-sweep {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes cep-bar-grow {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
 }
 
 @keyframes cep-tile-settle {
