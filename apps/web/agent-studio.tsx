@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  AtSign, CheckCircle2, Lock, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, XCircle,
+  ArrowRight, AtSign, CheckCircle2, Lock, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, XCircle,
 } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import type {
@@ -53,6 +53,7 @@ function blankDraft(): SaveAgentInput {
     connectorIds: [],
     toolRefs: ["portfolio.snapshot.read@1.0.0"],
     smassModelIds: [],
+    delegateHandles: [],
     preferredModel: "default",
     starterPrompts: [],
     enabled: true,
@@ -75,6 +76,7 @@ function draftFromAgent(a: CustomAgentProfile): SaveAgentInput {
     connectorIds: [...a.connectorIds],
     toolRefs: [...a.toolRefs],
     smassModelIds: [...a.smassModelIds],
+    delegateHandles: [...(a.delegateHandles ?? [])],
     preferredModel: a.preferredModel,
     starterPrompts: [...a.starterPrompts],
     enabled: a.enabled,
@@ -153,6 +155,16 @@ export function AgentStudio() {
     setDraft({
       ...draft,
       connectorIds: has ? draft.connectorIds.filter((c) => c !== connectorId) : [...draft.connectorIds, connectorId],
+    });
+  }
+
+  function toggleDelegate(handle: string) {
+    if (!draft) return;
+    const current = draft.delegateHandles ?? [];
+    const has = current.includes(handle);
+    setDraft({
+      ...draft,
+      delegateHandles: has ? current.filter((h) => h !== handle) : [...current, handle].slice(0, 6),
     });
   }
 
@@ -445,6 +457,28 @@ export function AgentStudio() {
               )}
             </div>
 
+            <div className="agent-field-block span-2">
+              <span>Permitted downstream handoffs (@agent-a &rarr; @agent-b · {(draft.delegateHandles ?? []).length} allowed)</span>
+              <div className="agent-chip-row">
+                {(view?.agents ?? [])
+                  .filter((other) => other.handle !== draft.handle)
+                  .map((other) => {
+                    const selected = (draft.delegateHandles ?? []).includes(other.handle);
+                    return (
+                      <button
+                        key={other.id}
+                        type="button"
+                        className={"agent-select-chip" + (selected ? " is-selected" : "")}
+                        onClick={() => toggleDelegate(other.handle)}
+                        title={`Allow @${draft.handle || "agent"} to delegate to @${other.handle} (${other.name})`}
+                      >
+                        @{other.handle} <small>({other.domainId})</small>
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+
             <label className="span-2">
               <span>Starter prompts (one per line, optional)</span>
               <textarea
@@ -496,6 +530,18 @@ export function AgentStudio() {
                   <span>{GOV_LABELS[testResult.invokedAgent.governanceMode]}</span>
                 </div>
                 <p>{testResult.replyText}</p>
+                {testResult.invokedAgent.handoffTrace && testResult.invokedAgent.handoffTrace.length > 0 && (
+                  <div className="agent-facts-mini">
+                    {testResult.invokedAgent.handoffTrace.map((step, i) => (
+                      <div key={i} className="agent-fact-chip">
+                        <span>Handoff #{i + 1} · {step.latencyMs}ms</span>
+                        <strong style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                          @{step.fromHandle} <ArrowRight size={11} aria-hidden="true" /> @{step.toHandle}
+                        </strong>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {testResult.invokedAgent.verifiedFacts.length > 0 && (
                   <div className="agent-facts-mini">
                     {testResult.invokedAgent.verifiedFacts.map((f, i) => (
@@ -584,6 +630,11 @@ export function AgentStudio() {
                 <span className="agent-meta-chip">RBAC: {agent.audiences.join(", ")}</span>
                 {agent.connectorIds.length > 0 && (
                   <span className="agent-meta-chip">{agent.connectorIds.length} connector(s)</span>
+                )}
+                {(agent.delegateHandles?.length ?? 0) > 0 && (
+                  <span className="agent-meta-chip" title={`Delegates to: ${agent.delegateHandles.map((h) => `@${h}`).join(", ")}`}>
+                    {agent.delegateHandles.length} handoff{agent.delegateHandles.length === 1 ? "" : "s"}
+                  </span>
                 )}
               </div>
 

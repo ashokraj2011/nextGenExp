@@ -16,6 +16,7 @@ import type { CapabilityRegistry } from "./capability-registry";
 import type { ActionFlowStore } from "./action-flow-store";
 import { migrateLegacyConnectors, prepareConnectorMigrations } from "./connector-migration";
 import type { ConnectorStore } from "./connector-store";
+import type { CustomAgentService } from "./custom-agents";
 import type { IntegrationTaskService, IntegrationTaskStore } from "./integration-tasks";
 import { validateInteractiveExperience } from "./interactive-experiences";
 import type { KnowledgeBaseStore } from "./knowledge-base";
@@ -58,11 +59,12 @@ export function studioPublicationPlans(deps: {
   knowledgeBase: KnowledgeBaseStore;
   uxEvolution: UxEvolutionStore;
   verticalFactory: VerticalPackStore;
+  customAgents?: CustomAgentService;
   sphotonCatalog?: SphotonCatalogService;
   now: () => number;
 }): PublicationPlans {
   const { store, registry, widgetLibraries, experienceRegistry, integrationService, integrationTasks, workflowEngine,
-    actionFlowStore, connectorStore, knowledgeBase, uxEvolution, verticalFactory, sphotonCatalog, now } = deps;
+    actionFlowStore, connectorStore, knowledgeBase, uxEvolution, verticalFactory, customAgents, sphotonCatalog, now } = deps;
   return {
     "ui-layouts"(candidate, context) {
       const input = uiLayoutChangeSchema.parse(candidate);
@@ -267,8 +269,56 @@ export function studioPublicationPlans(deps: {
         workflow: workflowEngine.getDefinition(blueprint.workflow.id),
         policy: knowledgeBase.view().documents.find(({ id }) => id === blueprint.policyDoc.id),
       };
-      return plan(blueprint.id, `Publish portal · ${blueprint.portalName}`, current, () =>
-        verticalFactory.installDraft(draft, { knowledgeBase, workflowEngine }), `Published ${blueprint.portalName} and its workflow and policy reference.`);
+      return plan(blueprint.id, `Publish portal · ${blueprint.portalName}`, current, () => {
+        const installed = verticalFactory.installDraft(draft, { knowledgeBase, workflowEngine });
+        let provisionedAgent: { id: string; handle: string; name: string } | undefined;
+        if (customAgents) {
+          const rawHandle = blueprint.id
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]+/g, "-")
+            .replace(/^[^a-z]+/, "v-")
+            .slice(0, 32);
+          const handle = /^[a-z][a-z0-9_-]{1,31}$/.test(rawHandle) ? rawHandle : "vertical-specialist";
+          const domainId: DomainPackId =
+            blueprint.domain === "operations"
+              ? "it_ops"
+              : blueprint.domain === "sales"
+                ? "sales_revops"
+                : "wealth";
+          const existing = customAgents.getByHandle(handle);
+          const saved = customAgents.saveAgent(
+            {
+              ...(existing ? { id: existing.id } : {}),
+              handle,
+              name: blueprint.brandTitle.slice(0, 80),
+              tagline: `${blueprint.industry} specialist · ${blueprint.workflow.name}`.slice(0, 140),
+              description: `${blueprint.portalSubtitle} — Auto-provisioned from zero-code vertical pack "${blueprint.name}" with policy "${blueprint.policyDoc.title}".`.slice(0, 500),
+              domainId,
+              iconKey: domainId === "it_ops" ? "ops" : domainId === "sales_revops" ? "crm" : "shield",
+              tone: domainId === "it_ops" ? "rose" : domainId === "sales_revops" ? "cobalt" : "teal",
+              instructions: `You are ${blueprint.brandTitle}, the governed specialist for ${blueprint.portalName} (${blueprint.industry}). Enforce "${blueprint.guardrailLabel}", cite "${blueprint.policyDoc.title}", and guide users through "${blueprint.workflow.name}".`,
+              audiences: ["customer", "advisor", "operator"],
+              governanceMode: "governed_write",
+              connectorIds: [],
+              toolRefs: domainId === "it_ops"
+                ? ["ops.incident.read@1.0.0"]
+                : domainId === "sales_revops"
+                  ? ["sales.account.read@1.0.0"]
+                  : ["recommendations.list@1.0.0"],
+              delegateHandles: [],
+              smassModelIds: [],
+              preferredModel: "default",
+              starterPrompts: blueprint.quickPrompts
+                .slice(0, 4)
+                .map((q) => `@${handle} ${q.prompt}`.slice(0, 200)),
+              enabled: true,
+            },
+            "vertical-factory",
+          );
+          provisionedAgent = { id: saved.id, handle: saved.handle, name: saved.name };
+        }
+        return { ...installed, provisionedAgent };
+      }, `Published ${blueprint.portalName}, its workflow, policy reference, and dedicated @agent.`);
     },
     "vertical-packs-delete"(candidate) {
       const { id } = targetIdSchema.parse(candidate);

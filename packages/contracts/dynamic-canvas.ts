@@ -217,6 +217,27 @@ export const dynamicWorkflowRunnerNodeSchema = z.object({
   workflowName: z.string().trim().min(1).max(80),
 }).strict();
 
+export const dynamicAnimatedTimeseriesNodeSchema = z.object({
+  type: z.literal("animated_timeseries"),
+  title: z.string().trim().min(1).max(96),
+  subtitle: z.string().trim().max(160).optional(),
+  unit: z.enum(["usd", "percent", "ms", "number"]).default("number"),
+  autoPlay: z.boolean().optional(),
+  series: z.array(z.object({
+    id: z.string().trim().min(1).max(40),
+    label: z.string().trim().min(1).max(48),
+    color: z.string().trim().max(24).optional(),
+    dashed: z.boolean().optional(),
+    points: z.array(z.object({
+      label: z.string().trim().min(1).max(32),
+      value: z.number(),
+      annotation: z.string().trim().max(96).optional(),
+    }).strict()).min(2).max(24),
+  }).strict()).min(1).max(3),
+}).strict();
+
+export type AnimatedTimeseriesNode = z.infer<typeof dynamicAnimatedTimeseriesNodeSchema>;
+
 export const dynamicNodeSchema = z.discriminatedUnion("type", [
   dynamicMetricsNodeSchema,
   dynamicTableNodeSchema,
@@ -234,6 +255,7 @@ export const dynamicNodeSchema = z.discriminatedUnion("type", [
   dynamicTimelineNodeSchema,
   dynamicTradeTicketNodeSchema,
   dynamicWorkflowRunnerNodeSchema,
+  dynamicAnimatedTimeseriesNodeSchema,
 ]);
 
 export type DynamicCanvasNode = z.infer<typeof dynamicNodeSchema>;

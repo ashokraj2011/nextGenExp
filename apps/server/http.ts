@@ -551,7 +551,7 @@ export async function startApp(options: Options) {
     approvalStore,
     {
       ...studioPublicationPlans({ store, registry, widgetLibraries, experienceRegistry, integrationService, integrationTasks, workflowEngine,
-        actionFlowStore, connectorStore, knowledgeBase, uxEvolution, verticalFactory, sphotonCatalog, now }),
+        actionFlowStore, connectorStore, knowledgeBase, uxEvolution, verticalFactory, customAgents, sphotonCatalog, now }),
       "gateway-activate"(candidate) {
         const { id } = z.object({ id: z.string().length(64) }).strict().parse(candidate);
         const state = gatewayConfig.read();

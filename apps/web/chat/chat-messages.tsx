@@ -5,7 +5,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import {
-  ArrowUpRight, BookOpenText, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, Lock, MapPin,
+  ArrowRight, ArrowUpRight, BookOpenText, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, Lock, MapPin,
   PanelRightOpen, Pin, RotateCcw, ThumbsDown, ThumbsUp, X, XCircle,
 } from "lucide-react";
 import {
@@ -18,6 +18,7 @@ import {
 } from "../../../packages/contracts/api";
 import type { InvokedAgentSummary } from "../../../packages/contracts/custom-agents";
 import { AgentIconBadge } from "../agent-icons";
+import { AnimatedTimeseriesChart } from "../animated-timeseries";
 import { api } from "../api";
 import { TurnRichActions } from "../chat-rich-ux";
 import { SpeakButton } from "../composer-extras";
@@ -626,10 +627,20 @@ function ReplyText() {
 
 const replyParts = { Text: ReplyText };
 
-function InvokedAgentFactsCard({ agent }: { agent: InvokedAgentSummary }) {
+function InvokedAgentFactsCard({
+  agent,
+  live,
+  onRunPrompt,
+}: {
+  agent: InvokedAgentSummary;
+  live?: boolean;
+  onRunPrompt?: (prompt: string) => void;
+}) {
   const hasFacts = agent.verifiedFacts.length > 0;
   const hasGuard = Boolean(agent.blockedWriteNotice || agent.accessDeniedNotice);
-  if (!hasFacts && !hasGuard && agent.toolsUsed.length === 0) return null;
+  const hasHandoffs = Boolean(agent.handoffTrace && agent.handoffTrace.length > 0);
+  const hasChart = Boolean(agent.animatedChart);
+  if (!hasFacts && !hasGuard && !hasHandoffs && !hasChart && agent.toolsUsed.length === 0) return null;
 
   return (
     <section className="invoked-agent-card" aria-label={`Specialist @${agent.handle} verified output`}>
@@ -637,6 +648,39 @@ function InvokedAgentFactsCard({ agent }: { agent: InvokedAgentSummary }) {
         <div className="invoked-agent-guardrail" role="status">
           <Lock size={14} aria-hidden="true" />
           <span>{agent.blockedWriteNotice ?? agent.accessDeniedNotice}</span>
+        </div>
+      )}
+      {hasHandoffs && agent.handoffTrace && (
+        <div className="invoked-agent-handoffs" aria-label="Multi-agent handoff trace">
+          <div className="invoked-agent-handoffs-head">
+            <span>Multi-Agent Handoff Trace</span>
+            <span className="invoked-agent-handoff-count">
+              {agent.handoffTrace.length} delegation{agent.handoffTrace.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          {agent.handoffTrace.map((step, idx) => (
+            <div key={`${step.fromHandle}-${step.toHandle}-${idx}`} className="invoked-agent-handoff-row">
+              <div className="invoked-agent-handoff-chain">
+                <span className="invoked-agent-handoff-handle">@{step.fromHandle}</span>
+                <ArrowRight size={12} aria-hidden="true" className="invoked-agent-handoff-arrow" />
+                <AgentIconBadge iconKey={step.toIconKey} tone={step.toTone} size="sm" />
+                <span className="invoked-agent-handoff-handle is-target">@{step.toHandle}</span>
+                <span className="invoked-agent-handoff-name">{step.toName}</span>
+              </div>
+              <div className="invoked-agent-handoff-detail">
+                <span>{step.reason}</span>
+                <span className="invoked-agent-handoff-meta">
+                  {step.toolsUsed.length > 0 && <code>{step.toolsUsed.join(" · ")}</code>}
+                  <span>{step.latencyMs}ms</span>
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      {hasChart && agent.animatedChart && (
+        <div className="invoked-agent-chart-wrap">
+          <AnimatedTimeseriesChart node={agent.animatedChart} live={live} onFollowUp={onRunPrompt} />
         </div>
       )}
       {hasFacts && (
@@ -738,7 +782,7 @@ export function AssistantMessage() {
   );
   const invokedAgent = turn.invokedAgent;
   const invokedAgentCard = turn.status === "completed" && invokedAgent && (
-    <InvokedAgentFactsCard agent={invokedAgent} />
+    <InvokedAgentFactsCard agent={invokedAgent} live={isLiveReply} onRunPrompt={runPrompt} />
   );
   const portfolioHistory = activeProfile?.overview?.portfolioHistory;
   const alreadyShowsPortfolio = Boolean(
@@ -751,6 +795,7 @@ export function AssistantMessage() {
     !adminChat
     && turn.status === "completed"
     && !alreadyShowsPortfolio
+    && !invokedAgent?.animatedChart
     && Boolean(portfolioHistory && portfolioHistory.length >= 2)
     && (askedForGrowthGraph || Boolean(invokedAgent?.toolsUsed.includes("portfolio.snapshot.read@1.0.0")));
 

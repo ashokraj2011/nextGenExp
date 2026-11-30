@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { domainPackIds } from "./domain-packs";
+import type { AnimatedTimeseriesNode } from "./dynamic-canvas";
 
 const domainPackIdSchema = z.enum(domainPackIds);
 
@@ -66,6 +67,7 @@ export const saveAgentInputSchema = z.object({
   governanceMode: agentGovernanceModeSchema.default("read_only"),
   connectorIds: z.array(z.string().trim().min(1).max(80)).max(24).default([]),
   toolRefs: z.array(z.string().trim().min(1).max(120)).max(32).default([]),
+  delegateHandles: z.array(agentHandleSchema).max(8).default([]),
   smassModelIds: z.array(z.string().trim().min(1).max(100)).max(24).default([]),
   preferredModel: z.string().trim().max(80).default("default"),
   starterPrompts: z.array(z.string().trim().min(2).max(200)).max(6).default([]),
@@ -105,6 +107,18 @@ export interface InvokedAgentFact {
   source: string;
 }
 
+export interface AgentHandoffStep {
+  fromHandle: string;
+  toHandle: string;
+  toName: string;
+  toIconKey: AgentIconKey;
+  toTone: AgentTone;
+  reason: string;
+  toolsUsed: string[];
+  summary: string;
+  latencyMs: number;
+}
+
 /** Structured attribution attached to TurnView whenever a saved `@agent` handles a turn. */
 export interface InvokedAgentSummary {
   agentId: string;
@@ -118,6 +132,8 @@ export interface InvokedAgentSummary {
   toolsUsed: string[];
   connectorsUsed: string[];
   verifiedFacts: InvokedAgentFact[];
+  handoffTrace?: AgentHandoffStep[];
+  animatedChart?: AnimatedTimeseriesNode;
   blockedWriteNotice?: string;
   accessDeniedNotice?: string;
   approvalId?: string;

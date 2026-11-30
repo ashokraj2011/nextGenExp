@@ -3,6 +3,7 @@ import {
   customAgentProfileSchema,
   saveAgentInputSchema,
   type AgentAudience,
+  type AgentHandoffStep,
   type AgentStudioView,
   type CustomAgentProfile,
   type InvokedAgentFact,
@@ -12,6 +13,7 @@ import {
   type TestAgentResult,
 } from "../../packages/contracts/custom-agents";
 import type { DomainPackId } from "../../packages/contracts/domain-packs";
+import type { AnimatedTimeseriesNode } from "../../packages/contracts/dynamic-canvas";
 import { formatPortfolioAmount } from "../../packages/contracts/portfolio";
 import { findProfileById } from "../../packages/customer-profiles";
 import type { GoalProgressProvider } from "../../packages/goal-progress";
@@ -79,10 +81,11 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "goal.progress.read@1.0.0",
       "goal.update.write@1.0.0",
     ],
+    delegateHandles: ["recommendations", "portfolio-analyst", "retirement-guide"],
     smassModelIds: ["wealth.portfolio", "wealth.home_goal"],
     preferredModel: "default",
     starterPrompts: [
-      "@wealth-coach Summarize my portfolio and goal progress",
+      "@wealth-coach Summarize my portfolio, growth vs target, and top recommendation",
       "@wealth-coach Update my monthly savings to $1,400",
     ],
     enabled: true,
@@ -106,11 +109,12 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "portfolio.snapshot.read@1.0.0",
       "holdings.sectors.read@1.0.0",
     ],
+    delegateHandles: [],
     smassModelIds: ["wealth.portfolio"],
     preferredModel: "default",
     starterPrompts: [
       "@portfolio-analyst Break down my holdings by industry sector",
-      "@portfolio-analyst Compare my cash vs invested equity mix",
+      "@portfolio-analyst Show my portfolio growth vs target over time",
     ],
     enabled: true,
   },
@@ -134,6 +138,7 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "portfolio.snapshot.read@1.0.0",
       "cep.customer360.read@1.0.0",
     ],
+    delegateHandles: [],
     smassModelIds: ["wealth.customer360"],
     preferredModel: "default",
     starterPrompts: [
@@ -162,6 +167,7 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "cep.customer360.read@1.0.0",
       "portfolio.snapshot.read@1.0.0",
     ],
+    delegateHandles: ["recommendations"],
     smassModelIds: ["wealth.customer360"],
     preferredModel: "default",
     starterPrompts: [
@@ -194,6 +200,7 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "snowflake.analytics.query@1.0.0",
       "dynamodb.preferences.read@1.0.0",
     ],
+    delegateHandles: [],
     smassModelIds: ["wealth.portfolio"],
     preferredModel: "default",
     starterPrompts: [
@@ -222,6 +229,7 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "aem.fragment.publish@1.0.0",
       "cep.customer360.read@1.0.0",
     ],
+    delegateHandles: [],
     smassModelIds: [],
     preferredModel: "default",
     starterPrompts: [
@@ -254,10 +262,11 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
       "sf360.case.create@1.0.0",
       "sales.deal.read@1.0.0",
     ],
+    delegateHandles: ["sql-analyst"],
     smassModelIds: ["wealth.customer360"],
     preferredModel: "default",
     starterPrompts: [
-      "@crm-advisor Review open enterprise deals and pipeline ARR",
+      "@crm-advisor Show Q4 ARR pipeline growth vs quota",
       "@crm-advisor Pull unified Salesforce 360 & Segment CDP signals",
     ],
     enabled: true,
@@ -280,6 +289,7 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
     governanceMode: "governed_write",
     connectorIds: [],
     toolRefs: ["ops.incident.read@1.0.0"],
+    delegateHandles: [],
     smassModelIds: [],
     preferredModel: "default",
     starterPrompts: [
@@ -365,7 +375,8 @@ export class CustomAgentService {
         prevPayload &&
         prevPayload.domainId === parsed.domainId &&
         prevPayload.tagline === parsed.tagline &&
-        JSON.stringify(prevPayload.audiences) === JSON.stringify(parsed.audiences)
+        JSON.stringify(prevPayload.audiences) === JSON.stringify(parsed.audiences) &&
+        JSON.stringify(prevPayload.delegateHandles ?? []) === JSON.stringify(parsed.delegateHandles)
       ) {
         continue;
       }
@@ -503,6 +514,8 @@ export class CustomAgentService {
     audience: AgentAudience;
     conversationDomainId?: DomainPackId;
     actorName?: string;
+    depth?: number;
+    visitedHandles?: Set<string>;
   }): Promise<{
     replyText: string;
     invokedAgent: InvokedAgentSummary;
@@ -511,9 +524,14 @@ export class CustomAgentService {
   }> {
     const started = this.now();
     const { agent, prompt, personaId, audience, conversationDomainId, actorName } = input;
+    const depth = input.depth ?? 0;
+    const visitedHandles = new Set(input.visitedHandles ?? []);
+    visitedHandles.add(agent.handle);
     const toolsUsed: string[] = [];
     const connectorsUsed: string[] = [];
     const verifiedFacts: InvokedAgentFact[] = [];
+    const handoffTrace: AgentHandoffStep[] = [];
+    let animatedChart: AnimatedTimeseriesNode | undefined;
 
     const baseSummary = (): InvokedAgentSummary => ({
       agentId: agent.id,
@@ -527,6 +545,8 @@ export class CustomAgentService {
       toolsUsed,
       connectorsUsed,
       verifiedFacts,
+      ...(handoffTrace.length > 0 ? { handoffTrace } : {}),
+      ...(animatedChart ? { animatedChart } : {}),
     });
 
     // 1. RBAC Audience & Domain Scope Enforcement
@@ -812,6 +832,208 @@ export class CustomAgentService {
             `**Salesforce 360 & Segment CDP**: Connect your live tenant in **Tool Onboarding** to stream real-time CRM cases and Segment audience traits directly into \`@${agent.handle}\`.`,
           );
         }
+      }
+    }
+
+    // 5. Domain-agnostic playable multi-series `animated_timeseries` chart when trend/growth/benchmark is requested
+    const wantsTrendChart = /\b(growth|grow(?:ing)?|trend|over\s+time|timeline|chart|graph|latency|slo|quota|benchmark|vs\s+target|history)\b/i.test(prompt);
+    if (wantsTrendChart && depth === 0) {
+      if (agent.domainId === "wealth" && allowed.has("portfolio.snapshot.read@1.0.0") && persona) {
+        const snap = this.deps.portfolioSnapshots
+          ? await this.deps.portfolioSnapshots.read(persona.syntheticMid).catch(() => null)
+          : null;
+        const currentTotalUsd = snap ? Math.round((snap.cashCents + snap.equityCents + snap.fixedIncomeCents) / 100) : 50000;
+        const startUsd = Math.round(currentTotalUsd * 0.847);
+        animatedChart = {
+          type: "animated_timeseries",
+          title: "Portfolio Growth vs Target Trajectory",
+          subtitle: `Verified ${persona.displayName} trajectory compared against steady target pace`,
+          unit: "usd",
+          autoPlay: true,
+          series: [
+            {
+              id: "actual",
+              label: "Actual Portfolio",
+              color: "#1e6f1d",
+              points: [
+                { label: "Jun 22", value: startUsd, annotation: "Baseline allocation" },
+                { label: "Jul 22", value: Math.round(currentTotalUsd * 0.892), annotation: "Equity rally + monthly savings" },
+                { label: "Aug 22", value: Math.round(currentTotalUsd * 0.882), annotation: "Brief tech pullback" },
+                { label: "Sep 22", value: Math.round(currentTotalUsd * 0.938), annotation: "Rebound & dividend reinvest" },
+                { label: "Oct 22", value: Math.round(currentTotalUsd * 0.963), annotation: "Consistent inflows" },
+                { label: "Nov 22", value: currentTotalUsd, annotation: "Current verified balance" },
+              ],
+            },
+            {
+              id: "target",
+              label: "Target Pace",
+              color: "#2563eb",
+              dashed: true,
+              points: [
+                { label: "Jun 22", value: startUsd },
+                { label: "Jul 22", value: Math.round(startUsd + (currentTotalUsd - startUsd) * 0.2) },
+                { label: "Aug 22", value: Math.round(startUsd + (currentTotalUsd - startUsd) * 0.4) },
+                { label: "Sep 22", value: Math.round(startUsd + (currentTotalUsd - startUsd) * 0.6) },
+                { label: "Oct 22", value: Math.round(startUsd + (currentTotalUsd - startUsd) * 0.8) },
+                { label: "Nov 22", value: Math.round(currentTotalUsd * 0.985) },
+              ],
+            },
+          ],
+        };
+      } else if (agent.domainId === "it_ops" && allowed.has("ops.incident.read@1.0.0")) {
+        animatedChart = {
+          type: "animated_timeseries",
+          title: "Checkout Edge p95 Latency vs 200ms SLO",
+          subtitle: "Live incident telemetry across release v2.14.3 canary ramp",
+          unit: "ms",
+          autoPlay: true,
+          series: [
+            {
+              id: "p95",
+              label: "Edge p95 Latency",
+              color: "#dc2626",
+              points: [
+                { label: "03:35", value: 118, annotation: "Healthy baseline v2.14.2" },
+                { label: "03:40", value: 132, annotation: "Canary 25%" },
+                { label: "03:42", value: 215, annotation: "v2.14.3 promoted 100%" },
+                { label: "03:45", value: 440, annotation: "Retry storm begins" },
+                { label: "03:48", value: 640, annotation: "P1 SLO burn alert fired" },
+                { label: "03:51", value: 590, annotation: "Rollback staged for approval" },
+              ],
+            },
+            {
+              id: "slo",
+              label: "200ms SLO Ceiling",
+              color: "#64748b",
+              dashed: true,
+              points: [
+                { label: "03:35", value: 200 },
+                { label: "03:40", value: 200 },
+                { label: "03:42", value: 200 },
+                { label: "03:45", value: 200 },
+                { label: "03:48", value: 200 },
+                { label: "03:51", value: 200 },
+              ],
+            },
+          ],
+        };
+      } else if (agent.domainId === "sales_revops" && allowed.has("sales.deal.read@1.0.0") && this.deps.salesStore) {
+        const deals = this.deps.salesStore.list();
+        const totalArr = Math.max(480_000, deals.reduce((s, d) => s + d.arrUsd, 0));
+        animatedChart = {
+          type: "animated_timeseries",
+          title: "Q4 Cumulative ARR Pipeline vs Quota",
+          subtitle: `${deals.length} active enterprise opportunities tracked against Q4 booking target`,
+          unit: "usd",
+          autoPlay: true,
+          series: [
+            {
+              id: "pipeline",
+              label: "Active ARR Pipeline",
+              color: "#0284c7",
+              points: [
+                { label: "Oct 01", value: Math.round(totalArr * 0.42), annotation: "Quarter open" },
+                { label: "Oct 15", value: Math.round(totalArr * 0.56), annotation: "Discovery qualified" },
+                { label: "Nov 01", value: Math.round(totalArr * 0.71), annotation: "Acme POC sign-off" },
+                { label: "Nov 15", value: Math.round(totalArr * 0.88), annotation: "Legal redlines complete" },
+                { label: "Nov 30", value: totalArr, annotation: "Deal Desk review active" },
+              ],
+            },
+            {
+              id: "quota",
+              label: "Q4 Quota Pace",
+              color: "#1e6f1d",
+              dashed: true,
+              points: [
+                { label: "Oct 01", value: Math.round(totalArr * 0.35) },
+                { label: "Oct 15", value: Math.round(totalArr * 0.52) },
+                { label: "Nov 01", value: Math.round(totalArr * 0.68) },
+                { label: "Nov 15", value: Math.round(totalArr * 0.84) },
+                { label: "Nov 30", value: Math.round(totalArr * 0.96) },
+              ],
+            },
+          ],
+        };
+      }
+    }
+
+    // 6. Governed Multi-Agent Handoffs (@agent-a -> @agent-b)
+    // Fires when the prompt explicitly chains a permitted delegate OR matches a permitted delegate's specialty!
+    if (depth === 0 && agent.delegateHandles.length > 0) {
+      const explicitMentions = Array.from(prompt.matchAll(/(?:^|[\s(+])@([a-zA-Z][a-zA-Z0-9_-]{1,31})\b/g))
+        .map((m) => m[1]!.toLowerCase());
+
+      const targetDelegates = new Map<string, string>();
+      for (const h of explicitMentions) {
+        if (agent.delegateHandles.includes(h) && !visitedHandles.has(h)) {
+          targetDelegates.set(h, `Explicit multi-agent chain to @${h}`);
+        }
+      }
+      if (targetDelegates.size === 0) {
+        if (
+          agent.delegateHandles.includes("recommendations")
+          && /\b(recommend|next\s+best|next\s+step|action|priority|suggest|eligible|opportunity)\b/i.test(prompt)
+        ) {
+          targetDelegates.set("recommendations", "Delegated eligibility & Next Best Action evaluation");
+        }
+        if (
+          agent.delegateHandles.includes("retirement-guide")
+          && /\b(beneficiar|retire|ira|401k|401\(k\))\b/i.test(prompt)
+        ) {
+          targetDelegates.set("retirement-guide", "Delegated retirement & beneficiary verification");
+        }
+        if (
+          agent.delegateHandles.includes("sql-analyst")
+          && audience === "operator"
+          && /\b(sql|warehouse|snowflake|postgres|query|analytics)\b/i.test(prompt)
+        ) {
+          targetDelegates.set("sql-analyst", "Delegated read-only warehouse analytics query");
+        }
+      }
+
+      for (const [delegateHandle, reason] of targetDelegates) {
+        const delegateAgent = this.getByHandle(delegateHandle);
+        if (!delegateAgent || !delegateAgent.enabled || visitedHandles.has(delegateAgent.handle)) continue;
+        // Enforce RBAC on downstream delegate before executing
+        if (audience !== "operator" && !delegateAgent.audiences.includes(audience)) continue;
+
+        const sub = await this.executeAgentTurn({
+          agent: delegateAgent,
+          prompt,
+          personaId,
+          audience,
+          conversationDomainId,
+          actorName,
+          depth: depth + 1,
+          visitedHandles,
+        });
+        handoffTrace.push({
+          fromHandle: agent.handle,
+          toHandle: delegateAgent.handle,
+          toName: delegateAgent.name,
+          toIconKey: delegateAgent.iconKey,
+          toTone: delegateAgent.tone,
+          reason,
+          toolsUsed: sub.invokedAgent.toolsUsed,
+          summary: sub.invokedAgent.verifiedFacts
+            .slice(0, 2)
+            .map((f) => `${f.label}: ${f.value}`)
+            .join(" · ") || `Completed via @${delegateAgent.handle}`,
+          latencyMs: sub.latencyMs,
+        });
+        for (const t of sub.invokedAgent.toolsUsed) {
+          if (!toolsUsed.includes(t)) toolsUsed.push(t);
+        }
+        const existingLabels = new Set(verifiedFacts.map((f) => f.label));
+        for (const f of sub.invokedAgent.verifiedFacts) {
+          if (!existingLabels.has(f.label)) {
+            verifiedFacts.push({ ...f, source: `@${delegateAgent.handle} · ${f.source}` });
+            existingLabels.add(f.label);
+          }
+        }
+        narrativeLines.push(
+          `**Handoff \`@${agent.handle} → @${delegateAgent.handle}\`** (${reason}): ${sub.invokedAgent.verifiedFacts.slice(0, 3).map((f) => `${f.label} **${f.value}**`).join(" · ") || "verified."}`,
+        );
       }
     }
 

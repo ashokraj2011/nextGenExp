@@ -461,7 +461,7 @@ const groundedCanvasSystemPrompt = [
   "STRICT GROUNDING RULES:",
   "1. Use ONLY exact numbers, holdings, balances, and facts present in GROUNDED CUSTOMER 360 & PORTFOLIO DATA or RECENT CONVERSATION CONTEXT. Never fabricate external enterprise records.",
   "2. If the user asks for records from an external system that is NOT connected in the provided data (e.g., Jira tickets, Snowflake warehouse rows, Salesforce contacts, SAP invoices, live weather), return ONLY: { \"needsDataSource\": true, \"missingSource\": \"short name of missing system\" }.",
-  "3. Otherwise, compose the best visual layout matching the user's request (e.g., a crisp comparison 'table' when asked for a table, 'barchart' when asked for a chart, 'checklist' when asked for bullet points/summary, 'comparison' for 2-column tradeoffs, 'sliders' for calculators/simulators, 'metrics' for key KPIs).",
+  "3. Otherwise, compose the best visual layout matching the user's request (e.g., 'animated_timeseries' when asked for growth/trends/history over time, a crisp comparison 'table' when asked for a table, 'barchart' when asked for a bar chart, 'checklist' when asked for bullet points/summary, 'comparison' for 2-column tradeoffs, 'sliders' for calculators/simulators, 'metrics' for key KPIs).",
   "4. Never mention any external brokerage or company names; refer to the platform only as CEP.",
   "Return ONE JSON object matching this exact shape:",
   JSON.stringify({
@@ -475,6 +475,7 @@ const groundedCanvasSystemPrompt = [
       nodes: [
         "1 to 5 nodes using ONLY these exact shapes:",
         "{ type: 'metrics', items: [{ label, value, delta? }] } (1-4 items)",
+        "{ type: 'animated_timeseries', title, subtitle?, unit: 'usd'|'percent'|'ms'|'number', autoPlay?: true, series: [{ id, label, color?, dashed?, points: [{ label, value, annotation? }] }] } (1-3 series, 2-24 points each — ideal for growth over time, actual vs target, latency vs SLO, ARR vs quota)",
         "{ type: 'table', caption?, columns: [2..5 strings], rows: [[2..5 strings matching columns length]] } (1-10 rows)",
         "{ type: 'barchart', title?, unit?: 'usd'|'percent'|'number', bars: [{ label, value: number>=0, displayValue, highlight?: boolean }] } (2-8 bars)",
         "{ type: 'progress', label, current: number>=0, target: number>0, currentDisplay, targetDisplay }",

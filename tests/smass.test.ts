@@ -12,6 +12,7 @@ import {
   SmassSnapshotValidationError,
   type SmassModelSummary,
 } from "../packages/smass";
+import { dynamicCanvasSchema } from "../packages/contracts/dynamic-canvas";
 import { testClient } from "./client";
 import { startTestPreview } from "./preview";
 
@@ -2092,4 +2093,126 @@ test("Saved @Agents Studio & Chat @mention routing: starter specialists, RBAC vi
     message: "Delete agent @tax-helper",
   });
   assert.match(chatDelete.reply, /Deleted saved agent/i);
+});
+
+test("domain-agnostic animated_timeseries, multi-agent handoffs (@a -> @b), and zero-code vertical pack @Agent auto-provisioning", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Validate animated_timeseries schema inside DynamicCanvas contract
+  const canvas = dynamicCanvasSchema.parse({
+    title: "Edge Latency Telemetry",
+    badge: "IT Ops",
+    generatedBy: "synthesizer",
+    disclaimer: "Verified telemetry from checkout cluster.",
+    nodes: [
+      {
+        type: "animated_timeseries",
+        title: "Edge p95 Latency vs 200ms SLO",
+        subtitle: "Multi-series live playback",
+        unit: "ms",
+        autoPlay: true,
+        series: [
+          {
+            id: "p95",
+            label: "Edge p95",
+            color: "rose",
+            points: [
+              { label: "09:00", value: 142 },
+              { label: "09:15", value: 318, annotation: "Canary deploy" },
+              { label: "09:30", value: 168 },
+            ],
+          },
+          {
+            id: "slo",
+            label: "SLO Budget",
+            color: "emerald",
+            dashed: true,
+            points: [
+              { label: "09:00", value: 200 },
+              { label: "09:15", value: 200 },
+              { label: "09:30", value: 200 },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(canvas.nodes[0]?.type, "animated_timeseries");
+
+  // 2. Multi-agent handoff: @wealth-coach automatically delegates recommendation requests to @recommendations
+  const handoffRes = await client.request<{
+    ok: boolean;
+    invokedAgent: {
+      handle: string;
+      toolsUsed: string[];
+      verifiedFacts: Array<{ label: string; value: string }>;
+      handoffTrace?: Array<{ fromHandle: string; toHandle: string; reason: string; toolsUsed: string[] }>;
+      animatedChart?: { type: string; series: Array<{ id: string; points: unknown[] }> };
+    };
+  }>("/api/admin/agents-test", {
+    agentId: "wealth-coach",
+    prompt: "Show my portfolio growth vs target and what do you recommend next?",
+    personaId: "demo-learner",
+    audience: "customer",
+  });
+  assert.equal(handoffRes.ok, true);
+  assert.equal(handoffRes.invokedAgent.handle, "wealth-coach");
+  assert.ok(handoffRes.invokedAgent.handoffTrace && handoffRes.invokedAgent.handoffTrace.length >= 1, "expected multi-agent handoffTrace");
+  assert.equal(handoffRes.invokedAgent.handoffTrace[0]?.fromHandle, "wealth-coach");
+  assert.equal(handoffRes.invokedAgent.handoffTrace[0]?.toHandle, "recommendations");
+  assert.ok(handoffRes.invokedAgent.animatedChart, "expected Wealth animatedChart");
+  assert.equal(handoffRes.invokedAgent.animatedChart?.type, "animated_timeseries");
+  assert.ok((handoffRes.invokedAgent.animatedChart?.series.length ?? 0) >= 2);
+
+  // 3. Domain-agnostic playable animated_timeseries across IT Ops and Sales RevOps
+  const opsChartRes = await client.request<{
+    ok: boolean;
+    invokedAgent: { animatedChart?: { type: string; title: string; unit: string; series: Array<{ id: string }> } };
+  }>("/api/admin/agents-test", {
+    agentId: "ops-triage",
+    prompt: "Show checkout latency trend vs SLO over time",
+    personaId: "demo-learner",
+    audience: "operator",
+  });
+  assert.equal(opsChartRes.ok, true);
+  assert.equal(opsChartRes.invokedAgent.animatedChart?.type, "animated_timeseries");
+  assert.equal(opsChartRes.invokedAgent.animatedChart?.unit, "ms");
+  assert.equal(opsChartRes.invokedAgent.animatedChart?.series.length, 2);
+
+  const salesChartRes = await client.request<{
+    ok: boolean;
+    invokedAgent: { animatedChart?: { type: string; title: string; unit: string; series: Array<{ id: string }> } };
+  }>("/api/admin/agents-test", {
+    agentId: "crm-advisor",
+    prompt: "Show cumulative ARR pipeline growth vs quota this quarter",
+    personaId: "demo-learner",
+    audience: "advisor",
+  });
+  assert.equal(salesChartRes.ok, true);
+  assert.equal(salesChartRes.invokedAgent.animatedChart?.type, "animated_timeseries");
+  assert.equal(salesChartRes.invokedAgent.animatedChart?.unit, "usd");
+  assert.equal(salesChartRes.invokedAgent.animatedChart?.series.length, 2);
+
+  // 4. Zero-code Vertical Pack publish automatically provisions a saved @Agent in CustomAgentService
+  const pendingPack = await client.request<{
+    approval: { id: string; payload: { candidate: { blueprint: { id: string; brandTitle: string } } } };
+  }>(
+    "/api/admin/vertical-packs-generate",
+    { prompt: "Build a healthcare clinical prior-authorization review portal." },
+    202,
+  );
+  await client.request(`/api/approvals/${pendingPack.approval.id}/decide`, { decision: "approve" });
+  const agentsAfterPack = await client.request<{
+    agents: Array<{ handle: string; name: string; updatedBy: string }>;
+  }>("/api/admin/agents");
+  const expectedHandle = pendingPack.approval.payload.candidate.blueprint.id
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .replace(/^[^a-z]+/, "v-")
+    .slice(0, 32);
+  const provisioned = agentsAfterPack.agents.find((a) => a.handle === expectedHandle);
+  assert.ok(provisioned, `expected auto-provisioned @${expectedHandle} agent after publishing vertical pack`);
+  assert.equal(provisioned.updatedBy, "vertical-factory");
 });

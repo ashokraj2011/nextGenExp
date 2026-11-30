@@ -3,6 +3,7 @@ import { ArrowUpRight, BookmarkPlus, Check, CheckCircle2, Clock, Database, Plus,
 import type { DynamicCanvasNode, DynamicCanvasProps } from "../../packages/contracts/dynamic-canvas";
 import type { WidgetDraft } from "../../packages/contracts/widget";
 import { api } from "./api";
+import { AnimatedTimeseriesChart } from "./animated-timeseries";
 import { LiveCardHandoffContext } from "./chat/card-motion";
 import { ReplyBlueprint, useProgressiveCount } from "./chat/smooth-surface";
 import { notifyDomainDataUpdated } from "./domain-pack-ui";
@@ -1175,6 +1176,9 @@ export function DynamicCanvasBlock(props: DynamicCanvasProps & { onFollowUp?: (p
           if (node.type === "timeline") return wrap(<TimelineNode node={node} />);
           if (node.type === "trade_ticket") return wrap(<TradeTicketNode node={node} onFollowUp={props.onFollowUp} />);
           if (node.type === "workflow_runner") return wrap(<WorkflowRunnerNode node={node} />);
+          if (node.type === "animated_timeseries") {
+            return wrap(<AnimatedTimeseriesChart node={node} live={live} onFollowUp={props.onFollowUp} />);
+          }
           return wrap(
             <div className={"dyn-callout dyn-callout-" + node.tone}>
               {node.title && <strong>{node.title}</strong>}

@@ -831,6 +831,105 @@
   font-size: 0.71rem;
 }
 
+/* Multi-Agent Handoff Trace inside InvokedAgentFactsCard */
+.invoked-agent-handoffs {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  background: linear-gradient(180deg, rgba(15, 118, 110, 0.06), rgba(15, 118, 110, 0.02));
+}
+[data-theme="dark"] .invoked-agent-handoffs {
+  border-color: rgba(45, 212, 191, 0.24);
+  background: linear-gradient(180deg, rgba(45, 212, 191, 0.08), rgba(45, 212, 191, 0.03));
+}
+.invoked-agent-handoffs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--teal-dark, #0f766e);
+}
+[data-theme="dark"] .invoked-agent-handoffs-head {
+  color: #5eead4;
+}
+.invoked-agent-handoff-count {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 118, 110, 0.12);
+  font-size: 0.67rem;
+}
+[data-theme="dark"] .invoked-agent-handoff-count {
+  background: rgba(45, 212, 191, 0.16);
+}
+.invoked-agent-handoff-row {
+  display: grid;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--card-surface, var(--white));
+  border: 1px solid var(--line);
+}
+.invoked-agent-handoff-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+}
+.invoked-agent-handoff-handle {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 700;
+  font-size: 0.74rem;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  color: var(--ink);
+}
+.invoked-agent-handoff-handle.is-target {
+  background: var(--teal-pale, rgba(13, 148, 136, 0.12));
+  border-color: var(--teal-border, rgba(13, 148, 136, 0.35));
+  color: var(--teal-dark, #0f766e);
+}
+[data-theme="dark"] .invoked-agent-handoff-handle.is-target {
+  color: #5eead4;
+}
+.invoked-agent-handoff-arrow {
+  color: var(--muted);
+  flex-shrink: 0;
+}
+.invoked-agent-handoff-name {
+  font-weight: 600;
+  color: var(--ink);
+}
+.invoked-agent-handoff-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+.invoked-agent-handoff-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.7rem;
+}
+.invoked-agent-handoff-meta code {
+  font-size: 0.69rem;
+}
+.invoked-agent-chart-wrap {
+  margin: 2px 0;
+}
+
 
 /* Follow-up Queue Strip above Composer */
 .composer-queue-strip {

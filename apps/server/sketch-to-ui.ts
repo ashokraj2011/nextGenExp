@@ -285,7 +285,7 @@ export async function runSketchToUi(
     });
   }
 
-  const hasVerifiedLiveData = verifiedMetrics.length > 0 || nodes.some((n) => n.type === "piechart" || n.type === "table" || n.type === "progress");
+  const hasVerifiedLiveData = verifiedMetrics.length > 0 || nodes.some((n) => n.type === "piechart" || n.type === "table" || n.type === "progress" || n.type === "animated_timeseries");
   if (!hasVerifiedLiveData) {
     dataSource = "Sketch layout only (no live account data bound)";
   }
@@ -325,7 +325,7 @@ export async function runSketchToUi(
         subtitle: "Generated from your sketch with live verified data.",
         generatedBy: "synthesizer",
         dataSource: clip(dataSource, 120),
-        nodes: boundedNodes.filter((n) => n.type === "metrics" || n.type === "piechart" || n.type === "table" || n.type === "callout").slice(0, 4),
+        nodes: boundedNodes.filter((n) => n.type === "metrics" || n.type === "piechart" || n.type === "animated_timeseries" || n.type === "table" || n.type === "callout").slice(0, 4),
         disclaimer: "Layout generated from your sketch and bound to your live verified account data.",
       };
   if (safeCanvas.nodes.length === 0) {
