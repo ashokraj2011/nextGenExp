@@ -29,6 +29,7 @@ export type SlashCommand = {
 };
 
 export const SLASH_COMMANDS: SlashCommand[] = [
+  { command: "/summary", label: "Summarize session", hint: "Recap everything done in this session, takeaways & next steps", action: "prompt", prompt: "@session-summary Summarize everything done in this session, key takeaways, and next steps" },
   { command: "/portfolio", label: "Portfolio summary", hint: "Show balances & allocation mix", action: "prompt", prompt: "Let me know my portfolio summary." },
   { command: "/growth", label: "Play portfolio growth", hint: "Animated portfolio growth graph over time", action: "prompt", prompt: "@portfolio-analyst Show my portfolio growth over time" },
   { command: "/goal", label: "Home-buying goal", hint: "Track savings progress & target", action: "prompt", prompt: "Show my home-buying goal and savings progress." },

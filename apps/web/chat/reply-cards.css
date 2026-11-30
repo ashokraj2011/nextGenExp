@@ -541,6 +541,96 @@
   border-color: rgba(74, 222, 128, 0.26);
 }
 
+/* Post-turn Always-Live A2UI Data Push Badge & Soft Card Highlight Pulse */
+.a2ui-live-sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 340px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 620;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: rgba(21, 128, 61, 0.10);
+  border: 1px solid rgba(21, 128, 61, 0.26);
+  color: var(--teal-dark, #15803d);
+}
+
+.a2ui-live-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #16a34a;
+}
+
+.a2ui-live-sync-pill.is-pulsing .a2ui-live-dot {
+  box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.25);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-content.is-live-sync-pulse .content-card,
+  .assistant-content.is-live-sync-pulse .dyn-canvas {
+    animation: a2ui-live-card-pulse 1.5s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@keyframes a2ui-live-card-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0.36), var(--card-shadow-rest);
+  }
+  35% {
+    box-shadow: 0 0 0 4px rgba(22, 163, 74, 0.22), var(--card-shadow-hover);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(22, 163, 74, 0), var(--card-shadow-rest);
+  }
+}
+
+[data-theme="dark"] .a2ui-live-sync-pill {
+  color: #86efac;
+  background: rgba(74, 222, 128, 0.12);
+  border-color: rgba(74, 222, 128, 0.28);
+}
+
+[data-theme="dark"] .a2ui-live-dot {
+  background: #4ade80;
+}
+
+.topbar-summarize-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--card-surface, var(--white));
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.topbar-summarize-btn:hover:not(:disabled) {
+  background: var(--teal-pale, rgba(30, 111, 29, 0.08));
+  border-color: var(--teal-border, rgba(30, 111, 29, 0.3));
+  color: var(--teal-dark, #1e6f1d);
+}
+
+.topbar-summarize-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+[data-theme="dark"] .topbar-summarize-btn:hover:not(:disabled) {
+  color: #86efac;
+}
+
 /* Soft word-pair reveal during live prose streaming */
 .cep-stream-word {
   display: inline;

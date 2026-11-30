@@ -171,6 +171,9 @@ export class CustomerGoalStore {
   }
 
   update(id: string, personaId: string, patch: UpdateGoalInput, now = Date.now()): CustomerGoalRecord | null {
+    if (id === `builtin-home-${personaId}`) {
+      return this.upsertHomeGoal(personaId, patch, now);
+    }
     const rows = this.load();
     const idx = rows.findIndex((g) => g.id === id && g.personaId === personaId);
     if (idx === -1) return null;

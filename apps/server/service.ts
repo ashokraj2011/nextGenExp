@@ -80,6 +80,7 @@ import { CustomerGoalStore, isGoalSetupPrompt } from "./goal-store";
 import { buildContextualContinuity } from "./contextual-continuity";
 import { detectChatGovernedEdit, runChatGovernedEdit } from "./chat-governed-edit";
 import { parseAgentMention, type CustomAgentService } from "./custom-agents";
+import { buildSessionSummary } from "./session-summary";
 import type { SystemConfigStore } from "./system-config-store";
 import type { WriteAuditStore } from "./write-audit";
 import type { ApprovalDispatcher } from "./approval-dispatcher";
@@ -672,6 +673,57 @@ export class ExperienceService {
             const persona = findProfileById(conv.personaId);
             const audience = conv.audience === "admin" || Boolean(initial.operatorName) ? "operator" : "customer";
             const agentSurfaceIdentity = { experienceId: makeId("exp"), messageId: makeId("msg") };
+
+            if (targetAgent.handle === "session-summary") {
+              const slotSurface = compileBlueprintSurface(
+                "Reviewing completed turns, verified tools & decisions in this session…",
+                [{
+                  slotId: "slot_session_summary",
+                  label: "Synthesizing session timeline & key takeaways",
+                  toolRef: "session.summary.read@1.0.0",
+                  kind: "list",
+                  detail: "Collecting verified facts, @agent handoffs, edits, and next steps…",
+                }],
+                this.now() + DECISION_TTL,
+                agentSurfaceIdentity,
+              );
+              this.store.publishSurfaceStep(
+                id,
+                slotSurface,
+                { sourceTool: "session.summary.read@1.0.0", pendingSlots: 1, emitLegacyPreview: false },
+                this.now(),
+              );
+              const sessionTurns = await this.conversationTurns(conv);
+              const summary = buildSessionSummary({
+                conversationTitle: conv.title,
+                domainId: conv.domainId,
+                domainLabel: getDomainPack(conv.domainId).label,
+                personaName: persona?.displayName,
+                turns: sessionTurns,
+                currentTurnId: id,
+              });
+              const now = this.now();
+              const summaryResult = compileDynamicCanvas(summary.intro, summary.canvas, now + DECISION_TTL, agentSurfaceIdentity);
+              this.store.update(id, (row) => {
+                row.public.actionMode = "dynamic_ui";
+                row.public.invokedAgent = {
+                  agentId: targetAgent.id,
+                  handle: targetAgent.handle,
+                  name: targetAgent.name,
+                  tagline: targetAgent.tagline,
+                  iconKey: targetAgent.iconKey,
+                  tone: targetAgent.tone,
+                  domainId: conv.domainId,
+                  governanceMode: targetAgent.governanceMode,
+                  toolsUsed: summary.toolsUsed,
+                  connectorsUsed: [],
+                  verifiedFacts: summary.verifiedFacts,
+                };
+                row.trace.components = summaryResult.display.blocks.map((block) => block.component);
+              });
+              this.store.finish(id, { type: "completed", result: summaryResult }, now);
+              return;
+            }
             const initialAgentSlots = targetAgent.toolRefs.slice(0, 2).map((toolRef, idx) => ({
               slotId: `slot_agent_tool_${idx + 1}`,
               label: `Running @${targetAgent.handle} · ${toolRef.split("@")[0]}`,

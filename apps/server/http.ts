@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { domainPackIds, type DomainPackId } from "../../packages/contracts/domain-packs";
 import { createPinnedCardSchema, type PinnedLiveCard } from "../../packages/contracts/pinned-cards";
 import { inferPinnedCardToolRefs, refreshPinnedCardLive } from "./pinned-cards-live";
+import { LiveSurfacePushBus, isLiveRefreshableExperience, recomputeLiveSurfacePatch } from "./live-surface-push";
 import { ExperienceComposerEngine } from "./experience-composer";
 import { PznDecisionPlane } from "./pzn-decision-plane";
 import { runSketchToUi, sketchToUiRequestSchema } from "./sketch-to-ui";
@@ -314,8 +315,12 @@ export async function startApp(options: Options) {
     if (!base || !personaId) return base;
     const override = goalStore.getHomeGoal(personaId);
     if (!override) return base;
+    const nextHistory = base.history.length > 0 && override.savedCents !== base.history[base.history.length - 1]!.savedCents
+      ? base.history.map((pt, idx) => idx === base.history.length - 1 ? { ...pt, savedCents: override.savedCents } : pt)
+      : base.history;
     return {
       ...base,
+      history: nextHistory,
       monthlyContributionCents: override.monthlyContributionCents,
       targetCents: override.targetCents,
     };
@@ -462,6 +467,17 @@ export async function startApp(options: Options) {
     store.close();
     throw error;
   }
+  const liveSurfaceBus = new LiveSurfacePushBus();
+  approvalDispatcher.subscribe("*", (ev) => {
+    if (ev.status === "executed" || ev.status === "approved") {
+      liveSurfaceBus.notifyChange({
+        domain: "all",
+        reason: `Approved & applied${ev.decidedBy ? ` by ${ev.decidedBy}` : ""}`,
+        sourceTool: "governed.approval.execute@1.0.0",
+        timestamp: now(),
+      });
+    }
+  });
   const makeTradeSettler = (principalId: string): SettlementCallback => async (settlement) => {
     const toDollars = (cents: number) => (Math.max(0, cents) / 100).toFixed(2);
     const profile = profileStore.findByPersonaId(settlement.personaId);
@@ -483,6 +499,13 @@ export async function startApp(options: Options) {
         updates,
         ...(settlement.approvalId ? { approvalId: settlement.approvalId } : {}),
       }, AbortSignal.timeout(5000));
+      liveSurfaceBus.notifyChange({
+        domain: "wealth",
+        personaId: settlement.personaId,
+        reason: settlement.summary,
+        sourceTool: "portfolio.snapshot.read@1.0.0",
+        timestamp: now(),
+      });
       return { sfieldRunId: governed.sfieldRunId, auditId: governed.audit?.auditId };
     }
     profileStore.applyBindings(settlement.personaId, updates, now());
@@ -496,6 +519,13 @@ export async function startApp(options: Options) {
       summary: settlement.summary,
       status: "succeeded",
       ...(settlement.approvalId ? { approvalId: settlement.approvalId } : {}),
+    });
+    liveSurfaceBus.notifyChange({
+      domain: "wealth",
+      personaId: settlement.personaId,
+      reason: settlement.summary,
+      sourceTool: "portfolio.snapshot.read@1.0.0",
+      timestamp: now(),
     });
     return { sfieldRunId: "offline", auditId: audit.auditId };
   };
@@ -832,6 +862,13 @@ export async function startApp(options: Options) {
         sfieldRunId: governed.sfieldRunId,
         ...(governed.audit?.auditId ? { auditId: governed.audit.auditId } : {}),
       }) ?? record;
+      liveSurfaceBus.notifyChange({
+        domain: domain === "ops_incident" ? "it_ops" : domain === "sales_deal" ? "sales_revops" : "wealth",
+        recordId: record.recordId,
+        reason: governed.summary,
+        sourceTool: domain === "ops_incident" ? "ops.incident.read@1.0.0" : domain === "sales_deal" ? "sales.deal.read@1.0.0" : "cep.customer360.read@1.0.0",
+        timestamp: now(),
+      });
       return { approval: finalRecord, execution: governed };
     }
     let summary = `${record.action} applied to ${record.recordId}`;
@@ -856,6 +893,13 @@ export async function startApp(options: Options) {
       if (!applied.updatedFields.length) throw new ApiError(422, "fields_not_saved", "Check the fields and values, then save again.");
       summary = `Updated Customer 360 bindings: ${applied.updatedFields.join(", ")}`;
     }
+    liveSurfaceBus.notifyChange({
+      domain: domain === "ops_incident" ? "it_ops" : domain === "sales_deal" ? "sales_revops" : "wealth",
+      recordId: record.recordId,
+      reason: summary,
+      sourceTool: domain === "ops_incident" ? "ops.incident.read@1.0.0" : domain === "sales_deal" ? "sales.deal.read@1.0.0" : "cep.customer360.read@1.0.0",
+      timestamp: now(),
+    });
     const audit = writeAudit.record({
       sfieldRunId: "offline",
       sfieldToolRef: domainWriteToolRef,
@@ -1341,6 +1385,16 @@ export async function startApp(options: Options) {
         { approvalStore, systemConfig, goalStore, opsStore, salesStore, writeAudit, dispatcher: approvalDispatcher, origin },
         resolvedActor,
       );
+      if (outcome.status === "executed") {
+        liveSurfaceBus.notifyChange({
+          domain: input.domainId,
+          personaId: input.recordId,
+          recordId: input.recordId,
+          reason: outcome.executionResult?.summary ?? `Executed ${input.action}`,
+          sourceTool: input.toolRef,
+          timestamp: now(),
+        });
+      }
       return json(res, outcome, outcome.status === "pending_approval" ? 202 : 200);
     }
     if (resource === "chat-approvals-stream" && !id && method === "GET") {
@@ -1428,6 +1482,13 @@ export async function startApp(options: Options) {
           });
           auditId = audit.auditId;
         }
+        liveSurfaceBus.notifyChange({
+          domain: "wealth",
+          personaId: input.personaId,
+          reason: `Goal "${goal.name}" created ($${Math.round(goal.targetCents / 100).toLocaleString("en-US")})`,
+          sourceTool: "goal.progress.read@1.0.0",
+          timestamp: now(),
+        });
         return json(res, { goal, goals: goalStore.list(input.personaId), sfieldRunId, auditId }, 201);
       }
       if (id && method === "POST" && operation === "update") {
@@ -1441,6 +1502,13 @@ export async function startApp(options: Options) {
         }).strict());
         const updated = goalStore.update(id, input.personaId, input, now());
         if (!updated) throw new ApiError(404, "goal_not_found", "Goal not found.");
+        liveSurfaceBus.notifyChange({
+          domain: "wealth",
+          personaId: input.personaId,
+          reason: `Goal "${updated.name}" updated ($${Math.round(updated.savedCents / 100).toLocaleString("en-US")} / $${Math.round(updated.targetCents / 100).toLocaleString("en-US")})`,
+          sourceTool: "goal.progress.read@1.0.0",
+          timestamp: now(),
+        });
         return json(res, { goal: updated, goals: goalStore.list(input.personaId) });
       }
       if (id && method === "POST" && operation === "delete") {
@@ -1711,6 +1779,72 @@ export async function startApp(options: Options) {
         requireThread(conversation);
         if (conversation.audience === "admin" || (!operator && store.hasOperatorContent(id))) requireOperator();
         if (method === "GET" && operation === "updates") return json(res, await experience.recordUpdates(conversation, Boolean(operator)));
+        if (method === "GET" && operation === "live-surfaces") {
+          res.writeHead(200, {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+          });
+          res.flushHeaders();
+          streams.add(res);
+          const initialTurns = await experience.conversationTurns(conversation);
+          const watchedSurfaces = initialTurns
+            .filter((t) => t.status === "completed" && isLiveRefreshableExperience(t.experience))
+            .map((t) => t.experience!.experienceId);
+          res.write(`event: live.connected\ndata: ${JSON.stringify({ conversationId: conversation.id, domainId: conversation.domainId, watchedSurfaces })}\n\n`);
+          const liveDeps = { portfolioSnapshots, goalProgressProvider, opsStore, salesStore, now };
+          let pushing = false;
+          const onChange = async (change: { domain: DomainPackId | "all"; personaId?: string; reason: string; sourceTool: string }) => {
+            if (pushing || res.writableEnded || res.destroyed) return;
+            if (change.domain !== "all" && change.domain !== conversation.domainId) return;
+            if (change.personaId && conversation.domainId === "wealth" && change.personaId !== conversation.personaId) return;
+            pushing = true;
+            try {
+              const turns = await experience.conversationTurns(conversation);
+              for (const turn of turns) {
+                if (turn.status !== "completed" || !turn.experience || !isLiveRefreshableExperience(turn.experience)) continue;
+                const patched = await recomputeLiveSurfacePatch(turn.experience, {
+                  domainId: conversation.domainId,
+                  personaId: conversation.personaId,
+                  deps: liveDeps,
+                  reason: change.reason,
+                  sourceTool: change.sourceTool,
+                  previousRevision: turn.liveSync?.revision ?? 0,
+                });
+                if (!patched?.changed) continue;
+                const liveSync = {
+                  updatedAt: patched.updatedAt,
+                  reason: change.reason,
+                  sourceTool: change.sourceTool,
+                  revision: patched.revision,
+                };
+                store.applyLiveSurfaceUpdate(turn.id, patched.nextExperience, liveSync);
+                if (!res.writableEnded && !res.destroyed) {
+                  res.write(
+                    `event: a2ui.live_patch\ndata: ${JSON.stringify({
+                      turnId: turn.id,
+                      surfaceId: patched.nextExperience.experienceId,
+                      reason: change.reason,
+                      sourceTool: change.sourceTool,
+                      updatedAt: patched.updatedAt,
+                      revision: patched.revision,
+                      messages: patched.patches,
+                      experience: patched.nextExperience,
+                    })}\n\n`,
+                  );
+                }
+              }
+            } finally {
+              pushing = false;
+            }
+          };
+          const unsub = liveSurfaceBus.subscribe((ev) => void onChange(ev));
+          const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(": keepalive\n\n"); }, 15_000);
+          heartbeat.unref();
+          res.once("close", () => { unsub(); clearInterval(heartbeat); streams.delete(res); });
+          return;
+        }
         if (method === "GET" && operation === "context") return json(res, await experience.conversationContext(conversation, conversation.principalId));
         if (method === "POST" && operation === "compact") return json(res, await experience.compactConversation(conversation, conversation.principalId));
         if (method === "GET" && !operation) {

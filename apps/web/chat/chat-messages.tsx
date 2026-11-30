@@ -722,6 +722,17 @@ export function AssistantMessage() {
   const [introTextDone, setIntroTextDone] = useState(!isLiveReply);
   const [arbOpen, setArbOpen] = useState(false);
   const [dismissedNbaId, setDismissedNbaId] = useState<string>();
+  const [liveSyncPulse, setLiveSyncPulse] = useState(false);
+  const lastLiveSyncRev = useRef(turn?.liveSync?.revision ?? 0);
+  useEffect(() => {
+    const rev = turn?.liveSync?.revision ?? 0;
+    if (rev > lastLiveSyncRev.current) {
+      lastLiveSyncRev.current = rev;
+      setLiveSyncPulse(true);
+      const t = window.setTimeout(() => setLiveSyncPulse(false), 1800);
+      return () => window.clearTimeout(t);
+    }
+  }, [turn?.liveSync?.revision]);
   const turnId = turn?.id;
   const latestId = latest?.id;
   const replyReady = Boolean(turn && (turn.status !== "working" || turn.previewExperience));
@@ -796,6 +807,7 @@ export function AssistantMessage() {
     && turn.status === "completed"
     && !alreadyShowsPortfolio
     && !invokedAgent?.animatedChart
+    && invokedAgent?.handle !== "session-summary"
     && Boolean(portfolioHistory && portfolioHistory.length >= 2)
     && (askedForGrowthGraph || Boolean(invokedAgent?.toolsUsed.includes("portfolio.snapshot.read@1.0.0")));
 
@@ -808,7 +820,7 @@ export function AssistantMessage() {
         ) : (
           <LabMark small />
         )}
-        <div className="assistant-content">
+        <div className={"assistant-content" + (liveSyncPulse ? " is-live-sync-pulse" : "")}>
           <header className="stream-meta-line">
             <strong>{invokedAgent ? `@${invokedAgent.handle} · ${invokedAgent.name}` : "Your assistant"}</strong>
             {invokedAgent && (
@@ -824,6 +836,15 @@ export function AssistantMessage() {
               <span className="a2ui-stream-pill" title={`Streaming A2UI v1.0 patches on surface ${turn.a2uiStream.surfaceId}`}>
                 A2UI · {turn.a2uiStream.patchCount} patch{turn.a2uiStream.patchCount === 1 ? "" : "es"}
                 {turn.a2uiStream.activeSlots > 0 ? ` · ${turn.a2uiStream.activeSlots} live` : ""}
+              </span>
+            )}
+            {turn.liveSync && turn.status === "completed" && (
+              <span
+                className={"a2ui-live-sync-pill" + (liveSyncPulse ? " is-pulsing" : "")}
+                title={`Live pushed via A2UI updateComponents + updateDataModel (${turn.liveSync.sourceTool}) at ${new Date(turn.liveSync.updatedAt).toLocaleTimeString()}`}
+              >
+                <span className="a2ui-live-dot" aria-hidden="true" />
+                Live synced · {turn.liveSync.reason}
               </span>
             )}
             <span className="turn-meta">{timeFormat.format(new Date(turn.createdAt))}</span>

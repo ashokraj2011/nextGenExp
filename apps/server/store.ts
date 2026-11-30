@@ -1389,6 +1389,23 @@ export class Store {
     return record;
   }
 
+  applyLiveSurfaceUpdate(
+    turnId: string,
+    nextExperience: DisplayExperience,
+    liveSync: NonNullable<TurnView["liveSync"]>,
+  ): boolean {
+    return this.db.tx(() => {
+      const turn = this.turn(turnId);
+      if (!turn || turn.public.status !== "completed" || turn.public.experience?.experienceId !== nextExperience.experienceId) {
+        return false;
+      }
+      turn.public.experience = nextExperience;
+      turn.public.liveSync = liveSync;
+      this.saveTurn(turn);
+      return true;
+    });
+  }
+
   experience(experienceId: string, principalId: string, viewer?: ThreadViewer) {
     const row = this.db.one<{ turn_id: string; actions: string }>("SELECT turn_id, actions FROM experiences WHERE id = ?", experienceId);
     if (!row) return inaccessible();

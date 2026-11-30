@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createRoot } from "react-dom/client";
 import type { ActionMessage } from "@a2ui/web_core/v1_0";
 import {
-  ArrowLeft, ChevronDown, ChevronRight, Eye, LayoutDashboard, LogIn, LogOut, PanelLeft, PanelLeftClose, Pin, Plus, Sparkles, X,
+  ArrowLeft, ChevronDown, ChevronRight, Eye, FileText, LayoutDashboard, LogIn, LogOut, PanelLeft, PanelLeftClose, Pin, Plus, Sparkles, X,
 } from "lucide-react";
 import {
   progressLabels, type Bootstrap, type Conversation, type ConversationChange, type ConversationFolder, type ConversationView,
@@ -304,10 +304,14 @@ function App() {
       const existing = previous.turns.find((item) => item.id === turn.id);
       if (existing) {
         if (existing.status !== "working" && turn.status === "working") return previous;
-        // A completed experience is issued once. Feedback refreshes the turn without rebuilding its form or chart.
+        // A completed experience is issued once unless a newer post-turn liveSync revision arrives.
         let updated = turn;
-        if (existing.experience && existing.experience.experienceId === turn.experience?.experienceId) {
-          updated = { ...turn, experience: existing.experience };
+        if (
+          existing.experience
+          && existing.experience.experienceId === turn.experience?.experienceId
+          && (existing.liveSync?.revision ?? 0) >= (turn.liveSync?.revision ?? 0)
+        ) {
+          updated = { ...turn, experience: existing.experience, liveSync: existing.liveSync ?? turn.liveSync };
         } else if (existing.previewExperience && turn.status === "working") {
           // A poll started before the preview/patch event can arrive after it; keep the higher patchCount.
           const keepExisting = (existing.a2uiStream?.patchCount ?? 1) >= (turn.a2uiStream?.patchCount ?? 0);
@@ -427,6 +431,55 @@ function App() {
       for (const cleanup of cleanups) cleanup();
     };
   }, [activeTurnKey, upsert, recordProgress]);
+
+  // Live post-turn A2UI data push: keep completed cards synchronized in-place over SSE
+  // whenever underlying domain state changes (goals, trades, approvals, incidents, deals).
+  const activeConversationId = conversation?.id;
+  useEffect(() => {
+    if (!activeConversationId) return;
+    let alive = true;
+    const stream = new EventSource(`/api/conversations/${encodeURIComponent(activeConversationId)}/live-surfaces`);
+    stream.addEventListener("a2ui.live_patch", (event) => {
+      if (!alive) return;
+      try {
+        const payload = JSON.parse(event.data) as {
+          turnId: string;
+          surfaceId: string;
+          reason: string;
+          sourceTool: string;
+          updatedAt: string;
+          revision: number;
+          experience: NonNullable<TurnView["experience"]>;
+        };
+        setConversation((previous) => {
+          if (!previous || previous.id !== activeConversationId) return previous;
+          return {
+            ...previous,
+            turns: previous.turns.map((turn) => {
+              if (turn.id !== payload.turnId || turn.status !== "completed") return turn;
+              if ((turn.liveSync?.revision ?? 0) >= payload.revision) return turn;
+              return {
+                ...turn,
+                experience: payload.experience,
+                liveSync: {
+                  updatedAt: payload.updatedAt,
+                  reason: payload.reason,
+                  sourceTool: payload.sourceTool,
+                  revision: payload.revision,
+                },
+              };
+            }),
+          };
+        });
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+    return () => {
+      alive = false;
+      stream.close();
+    };
+  }, [activeConversationId]);
 
   const exclusive = async (task: () => Promise<void>) => {
     if (inFlight.current) return false;
@@ -1073,6 +1126,18 @@ function App() {
             </div>
           )}
           <div className="topbar-actions">
+            {conversation && conversation.turns.some((t) => t.status === "completed") && (
+              <button
+                type="button"
+                className="topbar-summarize-btn"
+                disabled={pending}
+                title="Run @session-summary to recap everything accomplished in this session, key takeaways, and next steps"
+                onClick={() => void send("@session-summary Summarize everything done in this session, key takeaways, and next steps")}
+              >
+                <FileText size={14} aria-hidden="true" />
+                <span>Summarize</span>
+              </button>
+            )}
             {!adminChat && <ChatToolsMenu
                 expertiseMode={expertiseMode}
                 onChangeExpertise={changeExpertiseMode}

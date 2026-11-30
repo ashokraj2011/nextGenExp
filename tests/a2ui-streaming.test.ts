@@ -223,3 +223,124 @@ test("compileDynamicCanvas preserves pending Blueprint slots alongside live Dyna
   assert.equal(compiled.display.blocks[0]?.component, "PznDynamicCanvas");
   assert.equal(compiled.display.blocks[1]?.component, "PznBlueprintSlot");
 });
+
+test("live post-turn A2UI updateComponents + updateDataModel push over SSE and @session-summary agent recap", async (t) => {
+  const app = await startTestPreview();
+  t.after(() => app.close());
+  const client = await testClient(app.url);
+
+  // 1. Create a conversation and run a Home Goal turn + a @wealth-coach multi-agent handoff turn
+  const conv = await client.conversation("normal", "demo-learner");
+  const { turn: goalTurn } = await client.ask(conv.id, "Show my home-buying goal and savings progress.");
+  assert.equal(goalTurn.status, "completed");
+  const goalSurfaceId = goalTurn.experience!.experienceId;
+
+  const { turn: coachTurn } = await client.ask(
+    conv.id,
+    "@wealth-coach Show my portfolio growth vs target and what do you recommend next?",
+  );
+  assert.equal(coachTurn.status, "completed");
+
+  // 2. Open live-surfaces SSE stream on this conversation and mutate Alice's home goal in the background
+  const sseAbort = new AbortController();
+  const sseRes = await fetch(`${app.url}/api/conversations/${conv.id}/live-surfaces`, {
+    headers: { cookie: client.cookie },
+    signal: sseAbort.signal,
+  });
+  assert.equal(sseRes.status, 200);
+  const reader = sseRes.body!.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const readUntil = async (predicate: (text: string) => boolean, timeoutMs = 4000): Promise<string> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (predicate(buffer)) return buffer;
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<{ done: true; value: undefined }>((resolve) => setTimeout(() => resolve({ done: true, value: undefined }), 120)),
+      ]);
+      if (chunk.value) buffer += decoder.decode(chunk.value, { stream: true });
+    }
+    return buffer;
+  };
+
+  const connectedBuf = await readUntil((text) => text.includes("event: live.connected"));
+  assert.match(connectedBuf, new RegExp(goalSurfaceId), "live.connected should watch the completed goal surface");
+
+  // Trigger a live backend state change (goal saved amount updated from $26,000 -> $31,500)
+  const goalsRes = await client.request<{ goals: Array<{ id: string; category: string }> }>("/api/goals?personaId=demo-learner");
+  const homeGoal = goalsRes.goals.find((g) => g.category === "home") ?? goalsRes.goals[0]!;
+  await client.request(`/api/goals/${homeGoal.id}/update`, {
+    personaId: "demo-learner",
+    savedCents: 3_150_000,
+  });
+
+  const liveBuf = await readUntil((text) => text.includes("event: a2ui.live_patch"));
+  sseAbort.abort();
+  assert.match(liveBuf, /event: a2ui\.live_patch/, "expected live post-turn A2UI patch over SSE");
+  const liveChunk = liveBuf
+    .split(/\n\n+/)
+    .find((c) => c.includes("event: a2ui.live_patch"));
+  assert.ok(liveChunk);
+  const livePayload = JSON.parse(liveChunk.match(/^data:\s*(.+)$/m)![1]!) as {
+    turnId: string;
+    surfaceId: string;
+    revision: number;
+    messages: Array<Record<string, unknown>>;
+    experience: { blocks: Array<{ component: string; props: { goal?: { history?: Array<{ savedCents: number }> } } }> };
+  };
+  assert.equal(livePayload.turnId, goalTurn.id);
+  assert.equal(livePayload.surfaceId, goalSurfaceId);
+  assert.equal(livePayload.revision, 1);
+  assert.ok(livePayload.messages.some((m) => "updateComponents" in m), "live push includes updateComponents");
+  assert.ok(livePayload.messages.some((m) => "updateDataModel" in m), "live push includes updateDataModel (/liveSync)");
+  for (const m of livePayload.messages) {
+    validatePznPatch(m, goalSurfaceId);
+  }
+  const patchedGoalBlock = livePayload.experience.blocks.find((b) => b.component === "PznGoalProgress");
+  assert.equal(patchedGoalBlock?.props.goal?.history?.at(-1)?.savedCents, 3_150_000);
+
+  // Reload conversation and confirm persisted liveSync metadata survives reload
+  const reloadedConv = await client.request<{ turns: Array<{ id: string; liveSync?: { revision: number } }> }>(
+    `/api/conversations/${conv.id}`,
+  );
+  const reloadedGoalTurn = reloadedConv.turns.find((tr) => tr.id === goalTurn.id);
+  assert.equal(reloadedGoalTurn?.liveSync?.revision, 1);
+
+  // 3. Invoke @session-summary and verify domain-agnostic structured timeline, takeaways, and live sync recap
+  const { turn: summaryTurn } = await client.ask(
+    conv.id,
+    "@session-summary Summarize everything done in this session, key takeaways, and next steps",
+  );
+  assert.equal(summaryTurn.status, "completed");
+  assert.equal(summaryTurn.invokedAgent?.handle, "session-summary");
+  assert.equal(summaryTurn.invokedAgent?.governanceMode, "read_only");
+  const summaryCanvas = summaryTurn.experience?.blocks.find((b) => b.component === "PznDynamicCanvas");
+  assert.ok(summaryCanvas && summaryCanvas.component === "PznDynamicCanvas");
+  assert.equal(summaryCanvas.props.badge, "Session Summary");
+  const nodeTypes = summaryCanvas.props.nodes.map((n) => n.type);
+  assert.deepEqual(nodeTypes, ["metrics", "timeline", "checklist", "callout"]);
+  const checklistNode = summaryCanvas.props.nodes.find((n) => n.type === "checklist");
+  assert.ok(checklistNode && checklistNode.type === "checklist");
+  const checklistJoined = checklistNode.items.join(" ");
+  assert.match(checklistJoined, /@wealth-coach.*@recommendations/i, "summary captures multi-agent handoff");
+  assert.match(checklistJoined, /Live post-turn sync/i, "summary captures live post-turn sync update");
+
+  // 4. Confirm @summary alias works cleanly even after a single completed turn (timeline >= 2 events)
+  const singleConv = await client.conversation("normal", "demo-learner");
+  await client.ask(singleConv.id, "@wealth-coach Show my portfolio growth vs target and what do you recommend next?");
+  const { turn: singleSummary } = await client.ask(singleConv.id, "@summary Recap this session");
+  assert.equal(singleSummary.status, "completed");
+  assert.equal(singleSummary.invokedAgent?.handle, "session-summary");
+  assert.ok(singleSummary.experience?.blocks.some((b) => b.component === "PznDynamicCanvas"));
+
+  // 5. Confirm @session-summary is domain-agnostic across Wealth, IT Ops, and Sales RevOps catalogs
+  for (const domain of ["wealth", "it_ops", "sales_revops"] as const) {
+    const catalog = await client.request<{ agents: Array<{ handle: string }> }>(`/api/agents?audience=customer&domain=${domain}`);
+    assert.ok(
+      catalog.agents.some((a) => a.handle === "session-summary"),
+      `expected @session-summary in ${domain} customer catalog`,
+    );
+  }
+});

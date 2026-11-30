@@ -1956,7 +1956,7 @@ test("Saved @Agents Studio & Chat @mention routing: starter specialists, RBAC vi
     agents: Array<{ id: string; handle: string; domainId: string; audiences: string[] }>;
     summary: { totalAgents: number; customerFacingAgents: number };
   }>("/api/admin/agents");
-  assert.equal(studio.summary.totalAgents, 8);
+  assert.equal(studio.summary.totalAgents, 9);
   const handles = new Set(studio.agents.map((a) => a.handle));
   for (const h of ["wealth-coach", "portfolio-analyst", "recommendations", "retirement-guide", "sql-analyst", "aem-content", "crm-advisor", "ops-triage"]) {
     assert.ok(handles.has(h), `missing starter agent @${h}`);
@@ -1999,7 +1999,7 @@ test("Saved @Agents Studio & Chat @mention routing: starter specialists, RBAC vi
     201,
   );
   assert.equal(created.agent.handle, "sector-scout");
-  assert.equal(created.view.summary.totalAgents, 9);
+  assert.equal(created.view.summary.totalAgents, 10);
 
   // 3. Test @portfolio-analyst read query + read-only write guardrail via /api/admin/agents-test
   const readTest = await client.request<{

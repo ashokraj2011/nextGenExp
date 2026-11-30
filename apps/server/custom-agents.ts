@@ -298,6 +298,33 @@ const BUILTIN_STARTER_AGENTS: Array<SaveAgentInput & { id: string }> = [
     ],
     enabled: true,
   },
+
+  // ── Cross-Domain Session Summary & Takeaways Specialist ─────────────────────
+  {
+    id: "agent_session_summary",
+    handle: "session-summary",
+    name: "Session Summary & Takeaways",
+    tagline: "Summarizes everything done in this session, verified facts, decisions & next steps",
+    description:
+      "Domain-agnostic read-only session analyst. Reviews every completed turn, invoked @agent, handoff, governed edit, and live post-turn update in the active conversation to produce a structured timeline, verified takeaways, and next steps.",
+    domainId: "wealth",
+    iconKey: "content",
+    tone: "violet",
+    instructions:
+      "Synthesize everything accomplished in the active session strictly from verified turn outputs, tool results, governed edits, and live updates. Never fabricate numbers or actions not present in the session.",
+    audiences: ["customer", "advisor", "operator"],
+    governanceMode: "read_only",
+    connectorIds: [],
+    toolRefs: ["session.summary.read@1.0.0"],
+    delegateHandles: [],
+    smassModelIds: [],
+    preferredModel: "default",
+    starterPrompts: [
+      "@session-summary Summarize everything done in this session and key takeaways",
+      "@session-summary What decisions, edits, and next steps are still open?",
+    ],
+    enabled: true,
+  },
 ];
 
 export interface ParsedAgentMention {
@@ -410,7 +437,8 @@ export class CustomAgentService {
 
   getByHandle(handle: string): CustomAgentProfile | undefined {
     const clean = handle.trim().toLowerCase().replace(/^@+/, "");
-    return this.listAgents().find((a) => a.handle === clean);
+    const resolved = clean === "summary" ? "session-summary" : clean;
+    return this.listAgents().find((a) => a.handle === resolved);
   }
 
   listPublicCatalog(opts?: { audience?: AgentAudience; domainId?: DomainPackId }): PublicAgentCatalogItem[] {
@@ -418,7 +446,7 @@ export class CustomAgentService {
     const domainId = opts?.domainId;
     return this.listAgents()
       .filter((a) => a.enabled)
-      .filter((a) => !domainId || a.domainId === domainId)
+      .filter((a) => !domainId || a.domainId === domainId || a.handle === "session-summary")
       .filter((a) => audience === "operator" || a.audiences.includes(audience))
       .map((a) => ({
         id: a.id,
@@ -558,7 +586,7 @@ export class CustomAgentService {
         latencyMs: Math.max(1, this.now() - started),
       };
     }
-    if (audience !== "operator" && conversationDomainId && agent.domainId !== conversationDomainId) {
+    if (audience !== "operator" && conversationDomainId && agent.domainId !== conversationDomainId && agent.handle !== "session-summary") {
       const notice = `@${agent.handle} (${agent.name}) belongs to the "${agent.domainId}" workspace and is not enabled in "${conversationDomainId}".`;
       return {
         replyText: `Domain scope notice: ${notice}`,

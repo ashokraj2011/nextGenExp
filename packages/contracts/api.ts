@@ -202,6 +202,13 @@ export type TurnView = {
     lastSourceTool?: string;
     patches?: import("./surface").A2uiPatchMessage[];
   };
+  /** Post-turn live data-push metadata applied via A2UI updateComponents + updateDataModel over SSE. */
+  liveSync?: {
+    updatedAt: string;
+    reason: string;
+    sourceTool: string;
+    revision: number;
+  };
   experience?: DisplayExperience;
   failureCode?: FailureCode;
   retryOf?: string;
