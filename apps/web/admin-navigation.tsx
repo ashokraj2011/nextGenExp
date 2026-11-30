@@ -63,7 +63,7 @@ const adminSections: readonly NavSection[] = [
     title: "Platform & Security",
     defaultOpen: true,
     items: [
-      { label: "Core Architecture", path: adminPaths.architecture, Icon: Layers, keywords: "sfield sphoton smass tools leadership architect executive blueprint stack" },
+      { label: "Core Architecture", path: adminPaths.architecture, Icon: Layers, keywords: "sfield sphoton smass tools general architect developer blueprint stack" },
       { label: "System Config", path: adminPaths.system, Icon: HardDrive, keywords: "copilot chat revisions rollback bundle" },
       { label: "Identity & Vault", path: adminPaths.identity, Icon: Shield, keywords: "sso ciam rbac secrets oauth" },
       { label: "Model gateway", path: adminPaths.gateway, Icon: Cpu, keywords: "llm openai copilot provider" },
@@ -90,7 +90,7 @@ const workspaceDestinations: readonly { label: string; shortLabel: string; path:
 ];
 
 const docDestinations: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
-  { label: "Core Architecture", shortLabel: "Architecture", path: adminPaths.architecture, Icon: BookOpenText },
+  { label: "System Guide", shortLabel: "System Guide", path: adminPaths.help, Icon: BookOpenText },
   { label: "Developer docs", shortLabel: "Docs", path: developerGuideHref(), Icon: Code2 },
 ];
 

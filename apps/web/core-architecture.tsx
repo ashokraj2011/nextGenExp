@@ -24,7 +24,7 @@ import {
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import "./core-architecture.css";
 
-type AudienceLevel = "leadership" | "architect" | "engineer";
+type AudienceLevel = "general" | "architect" | "developer";
 type LayerId = "sphoton" | "sfield" | "smass" | "tools";
 type WireTab = "a2ui_surface" | "a2ui_patch" | "live_push" | "smass_vdm" | "sfield_tool";
 
@@ -405,7 +405,7 @@ function FormattedText({ text }: { text: string }) {
 }
 
 export function CoreArchitecture() {
-  const [level, setLevel] = useState<AudienceLevel>("leadership");
+  const [level, setLevel] = useState<AudienceLevel>("general");
   const [activeLayerId, setActiveLayerId] = useState<LayerId>("sphoton");
   const [activeStep, setActiveStep] = useState<number>(1);
   const [wireTab, setWireTab] = useState<WireTab>("a2ui_surface");
@@ -429,18 +429,18 @@ export function CoreArchitecture() {
           </p>
         </div>
 
-        <div className="core-arch-level-bar" role="tablist" aria-label="Architecture audience depth">
+        <div className="core-arch-level-bar" role="tablist" aria-label="Architecture view level">
           <button
             type="button"
             role="tab"
-            aria-selected={level === "leadership"}
-            className={"core-arch-level-btn" + (level === "leadership" ? " is-active" : "")}
-            onClick={() => setLevel("leadership")}
+            aria-selected={level === "general"}
+            className={"core-arch-level-btn" + (level === "general" ? " is-active" : "")}
+            onClick={() => setLevel("general")}
           >
             <Briefcase size={15} aria-hidden="true" />
             <div>
-              <strong>Executive &amp; Leadership</strong>
-              <span>Business value, outcomes &amp; governance</span>
+              <strong>General</strong>
+              <span>How it works, value &amp; governance</span>
             </div>
           </button>
           <button
@@ -452,20 +452,20 @@ export function CoreArchitecture() {
           >
             <GitMerge size={15} aria-hidden="true" />
             <div>
-              <strong>Solutions Architect</strong>
+              <strong>Architect</strong>
               <span>4-layer blueprint, boundaries &amp; flow</span>
             </div>
           </button>
           <button
             type="button"
             role="tab"
-            aria-selected={level === "engineer"}
-            className={"core-arch-level-btn" + (level === "engineer" ? " is-active" : "")}
-            onClick={() => setLevel("engineer")}
+            aria-selected={level === "developer"}
+            className={"core-arch-level-btn" + (level === "developer" ? " is-active" : "")}
+            onClick={() => setLevel("developer")}
           >
             <Code2 size={15} aria-hidden="true" />
             <div>
-              <strong>Principal Engineer</strong>
+              <strong>Developer</strong>
               <span>Package isolation, A2UI wire &amp; contracts</span>
             </div>
           </button>
@@ -534,7 +534,7 @@ export function CoreArchitecture() {
               <p className="core-arch-inspector-role">{activeLayer.role}</p>
             </div>
 
-            {level === "leadership" ? (
+            {level === "general" ? (
               <>
                 <p className="core-arch-inspector-headline">{activeLayer.executiveHeadline}</p>
                 <p className="core-arch-inspector-body">{activeLayer.executiveSummary}</p>
@@ -573,7 +573,7 @@ export function CoreArchitecture() {
                   <div>
                     <strong>Strict Isolation Boundary</strong>
                     <span>{activeLayer.boundaryGuarantee}</span>
-                    {level === "engineer" && <code>{activeLayer.packagePath}</code>}
+                    {level === "developer" && <code>{activeLayer.packagePath}</code>}
                   </div>
                 </div>
               </>
@@ -589,9 +589,9 @@ export function CoreArchitecture() {
       </section>
 
       {/* =====================================================================
-       * LEVEL 1 — EXECUTIVE & LEADERSHIP VIEW
+       * LEVEL 1 — GENERAL VIEW
        * =================================================================== */}
-      {level === "leadership" && (
+      {level === "general" && (
         <>
           <section className="core-arch-section" aria-label="Platform pillars and executive outcomes">
             <div className="core-arch-section-head">
@@ -826,9 +826,9 @@ export function CoreArchitecture() {
       )}
 
       {/* =====================================================================
-       * LEVEL 3 — PRINCIPAL ENGINEER / TECHNICAL DEEP-DIVE VIEW
+       * LEVEL 3 — DEVELOPER DEEP-DIVE VIEW
        * =================================================================== */}
-      {level === "engineer" && (
+      {level === "developer" && (
         <>
           <section className="core-arch-section" aria-label="Package isolation and boundary enforcement">
             <div className="core-arch-section-head">
