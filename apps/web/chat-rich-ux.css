@@ -830,3 +830,58 @@
 .invoked-agent-meta code {
   font-size: 0.71rem;
 }
+
+
+/* Follow-up Queue Strip above Composer */
+.composer-queue-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.composer-queue-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--teal-border);
+  background: var(--teal-pale);
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.composer-queue-tag {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--teal-dark);
+}
+
+.composer-queue-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 340px;
+}
+
+.composer-queue-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.composer-queue-remove:hover {
+  background: rgba(127, 127, 127, 0.16);
+  color: var(--ink);
+}

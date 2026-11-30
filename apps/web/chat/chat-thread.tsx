@@ -183,52 +183,85 @@ export function Chat({
     }
     if (pausedTurn.current === id) return;
 
-    const scrollToEnd = (instant = false) => {
+    const pinToBottom = () => {
+      if (pausedTurn.current === id) return;
       const target = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
-      if (target > scroll.scrollTop + 1) {
-        scroll.scrollTo({ top: target, behavior: instant || motion.matches ? "instant" : "smooth" });
+      if (target > scroll.scrollTop + 0.5) {
+        scroll.scrollTop = target;
       }
     };
 
-    // Scroll immediately when the turn mounts or finishes (covers already-laid-out cards like Sketch-to-UI)
-    const initialFrame = requestAnimationFrame(() => scrollToEnd(restoring));
-
-    const interaction = new AbortController();
-    let mutationTimer: number | undefined;
-    const scheduleScrollToEnd = () => {
-      if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
-      mutationTimer = window.setTimeout(() => {
-        mutationTimer = undefined;
-        scrollToEnd(restoring);
-      }, 16);
+    // Track continuous height changes frame-by-frame during CSS height glides & progressive node painting
+    let glideRaf = 0;
+    let glideUntil = 0;
+    const startGlideFollow = (durationMs = 820) => {
+      glideUntil = Math.max(glideUntil, performance.now() + durationMs);
+      if (glideRaf) return;
+      const tick = () => {
+        if (pausedTurn.current === id) {
+          glideRaf = 0;
+          return;
+        }
+        pinToBottom();
+        if (performance.now() < glideUntil) {
+          glideRaf = requestAnimationFrame(tick);
+        } else {
+          glideRaf = 0;
+        }
+      };
+      glideRaf = requestAnimationFrame(tick);
     };
 
+    // Pin immediately and follow the incoming card/blueprint height glide
+    pinToBottom();
+    startGlideFollow(restoring ? 120 : 900);
+
+    const interaction = new AbortController();
     const observer = new ResizeObserver(() => {
-      scrollToEnd(restoring);
+      pinToBottom();
+      startGlideFollow(520);
     });
     const mutations = new MutationObserver(() => {
-      scheduleScrollToEnd();
+      pinToBottom();
+      startGlideFollow(620);
     });
+    const onTransitionEnd = (ev: TransitionEvent) => {
+      if (ev.propertyName === "height") pinToBottom();
+    };
     const stop = () => {
-      cancelAnimationFrame(initialFrame);
-      if (mutationTimer !== undefined) window.clearTimeout(mutationTimer);
+      if (glideRaf) cancelAnimationFrame(glideRaf);
+      glideRaf = 0;
       observer.disconnect();
       mutations.disconnect();
+      message.removeEventListener("transitionend", onTransitionEnd);
       interaction.abort();
     };
     const pause = () => {
       pausedTurn.current = id;
       stop();
-      scroll.scrollTo({ top: scroll.scrollTop, behavior: "instant" });
     };
-    // Keep scrolling to the end while streaming text, A2UI surfaces, charts, or delayed handoff cards hydrate.
+    // Only pause auto-scroll when the user intentionally scrolls upward away from the live bottom
+    const onWheel = (ev: WheelEvent) => {
+      if (ev.deltaY < 0) pause();
+    };
+    let touchStartY: number | null = null;
+    const onTouchStart = (ev: TouchEvent) => {
+      touchStartY = ev.touches[0]?.clientY ?? null;
+    };
+    const onTouchMove = (ev: TouchEvent) => {
+      const y = ev.touches[0]?.clientY;
+      if (touchStartY !== null && y !== undefined && y - touchStartY > 14) pause();
+    };
+
+    // Keep scrolling to the end while streaming text, height glides, A2UI surfaces, charts, or progressive nodes paint.
     observer.observe(list);
     observer.observe(message);
     observer.observe(scroll);
     mutations.observe(message, { childList: true, subtree: true });
-    for (const event of ["wheel", "pointerdown", "touchstart", "keydown"]) {
-      scroll.addEventListener(event, pause, { passive: true, signal: interaction.signal });
-    }
+    message.addEventListener("transitionend", onTransitionEnd);
+    scroll.addEventListener("wheel", onWheel, { passive: true, signal: interaction.signal });
+    scroll.addEventListener("touchstart", onTouchStart, { passive: true, signal: interaction.signal });
+    scroll.addEventListener("touchmove", onTouchMove, { passive: true, signal: interaction.signal });
     return stop;
   }, []);
   const rendered = useCallback((experienceId: string, fallback?: boolean, previewTurnId?: string) => {

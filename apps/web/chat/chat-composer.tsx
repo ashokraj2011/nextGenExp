@@ -4,7 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useAui } from "@assistant-ui/react";
-import { Mic, MicOff, Paperclip, PenTool, Play, Square } from "lucide-react";
+import { Mic, MicOff, Paperclip, PenTool, Play, Square, X } from "lucide-react";
 import { MAX_MESSAGE_LENGTH } from "../../../packages/contracts/domain";
 import type { PublicAgentCatalogItem } from "../../../packages/contracts/custom-agents";
 import type { DomainPack } from "../../../packages/contracts/domain-packs";
@@ -52,6 +52,7 @@ export function Composer({
   const aui = useAui();
   const fileInput = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
+  const [queuedPrompts, setQueuedPrompts] = useState<string[]>([]);
   const [localNotice, setLocalNotice] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [sampleMenuOpen, setSampleMenuOpen] = useState(false);
@@ -158,13 +159,27 @@ export function Composer({
     });
   };
 
-  const canSubmit = !pending && !disabled && (Boolean(draft.trim()) || attachments.length > 0);
+  // Automatically dispatch the next queued follow-up as soon as the current response finishes
+  useEffect(() => {
+    if (running || pending || disabled || queuedPrompts.length === 0) return;
+    const [next, ...rest] = queuedPrompts;
+    setQueuedPrompts(rest);
+    if (next) aui.thread().append(next);
+  }, [running, pending, disabled, queuedPrompts, aui]);
+
+  const canSubmit = !disabled && (Boolean(draft.trim()) || attachments.length > 0);
   const send = () => {
     if (!canSubmit) return;
     if (voice.listening) voice.stop();
     const payload = composeMessageWithAttachments(draft, attachments);
     setAttachments([]);
     setLocalNotice("");
+    if (running || pending) {
+      setQueuedPrompts((prev) => [...prev, payload]);
+      onDraft("");
+      window.requestAnimationFrame(() => input.current?.focus());
+      return;
+    }
     aui.thread().append(payload);
   };
 
@@ -235,14 +250,26 @@ export function Composer({
         />
       )}
       {activeNotice && <div className="request-notice" role="status">{activeNotice}</div>}
-      {running && !pending && !activeNotice && canSubmit && (
-        <div className="submit-status" role="status">
-          <button type="button" className="inline-stop-link" onClick={() => aui.thread().cancelRun()}>
-            Stop current response
-          </button>
+      {queuedPrompts.length > 0 && (
+        <div className="composer-queue-strip" role="status" aria-live="polite">
+          {queuedPrompts.map((q, idx) => (
+            <div key={idx} className="composer-queue-pill">
+              <span className="composer-queue-tag">Queued{queuedPrompts.length > 1 ? ` #${idx + 1}` : ""}</span>
+              <span className="composer-queue-text">{q}</span>
+              <button
+                type="button"
+                className="composer-queue-remove"
+                aria-label={`Remove queued question: ${q}`}
+                title="Remove from queue"
+                onClick={() => setQueuedPrompts((prev) => prev.filter((_, i) => i !== idx))}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            </div>
+          ))}
         </div>
       )}
-      {pending && !running && !activeNotice && <div className="submit-status" role="status">Sending…</div>}
+      {pending && !running && !activeNotice && !queuedPrompts.length && <div className="submit-status" role="status">Sending…</div>}
       <div className="composer-slash-wrap">
       <AgentMentionMenu
         agents={matchedAgents}
@@ -412,8 +439,8 @@ export function Composer({
                 className="send-button play-button"
                 type="submit"
                 disabled={!canSubmit}
-                aria-label="Send message"
-                title="Send message"
+                aria-label={running ? "Queue next message" : "Send message"}
+                title={running ? "Queue next message (sends automatically when current reply finishes)" : "Send message"}
               >
                 <Play size={14} fill="currentColor" aria-hidden="true" />
               </button>
