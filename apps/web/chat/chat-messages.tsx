@@ -25,6 +25,7 @@ import { ProfileAvatar } from "../demo-profiles";
 import { LabMark } from "../lab-mark";
 import { LiveGroundingBar } from "../live-grounding";
 import { ExpertiseTurnBanner } from "../nextgen-chat-features";
+import { PortfolioHistory } from "../portfolio-history";
 import { ReasoningPanel } from "../reasoning-panel";
 import { LiveReplyContext } from "../surface";
 import { LiveCardHandoffContext, staggerIndexStyle, useCardEntrance } from "./card-motion";
@@ -739,6 +740,19 @@ export function AssistantMessage() {
   const invokedAgentCard = turn.status === "completed" && invokedAgent && (
     <InvokedAgentFactsCard agent={invokedAgent} />
   );
+  const portfolioHistory = activeProfile?.overview?.portfolioHistory;
+  const alreadyShowsPortfolio = Boolean(
+    experience?.blocks.some((block) => block.component === "PznPortfolioSnapshot"),
+  );
+  const askedForGrowthGraph =
+    /\b(growth|grow(?:ing)?|over\s+time|history|timeline|trend|progress\s+graph|portfolio\s+graph|portfolio\s+chart)\b/i.test(turn.message)
+    && /\b(portfolio|growth|value|graph|chart|wealth|invest|balance)\b/i.test(turn.message);
+  const showStandaloneGrowthGraph =
+    !adminChat
+    && turn.status === "completed"
+    && !alreadyShowsPortfolio
+    && Boolean(portfolioHistory && portfolioHistory.length >= 2)
+    && (askedForGrowthGraph || Boolean(invokedAgent?.toolsUsed.includes("portfolio.snapshot.read@1.0.0")));
 
   return (
     <MessagePrimitive.Root ref={element} className="assistant-message"
@@ -802,6 +816,9 @@ export function AssistantMessage() {
                   {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
                   {!recommendation && companion}
                   {invokedAgentCard}
+                  {showStandaloneGrowthGraph && portfolioHistory && (
+                    <PortfolioHistory history={portfolioHistory} autoPlay={isLiveReply} title="Portfolio growth over time" />
+                  )}
                   {governedEditCard}
                   {continuityCard}
                 </SmoothSurfaceHost>

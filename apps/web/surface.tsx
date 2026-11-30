@@ -14,13 +14,14 @@ import { makeAssistantDataUI } from "@assistant-ui/react";
 import type { FundingOptions, FundingPreview } from "../../packages/contracts/funding-workflow";
 import type { GoalSavingsProjection } from "../../packages/contracts/goal-progress";
 import { accountPortalPath } from "../../packages/contracts/workspace";
-import { formatPortfolioAmount } from "../../packages/contracts/portfolio";
+import { formatPortfolioAmount, type PortfolioHistoryPoint } from "../../packages/contracts/portfolio";
 import {
   PZN_CATALOG_ID, FOLLOW_UP_EVENT, boundWidget, widgetWizard, contentCard, comparison, stepList, metricSummary, experienceRoot, followUpButton, ruleCreation, portfolioSnapshot,
   capabilityForm, customForm, factSummary, layoutText, dynamicCanvas, savingsChart, savingsMetric, fundingOptions, fundingPreview, goalProgressCard, retirementAccounts, validatePznSurface, type DisplayBlock, type DisplayExperience,
 } from "../../packages/contracts/surface";
 import { DynamicCanvasBlock } from "./dynamic-canvas";
 import { PortfolioSnapshotBlock } from "./portfolio-snapshot";
+import { PortfolioHistory } from "./portfolio-history";
 import { InlineGovernedEditBar } from "./inline-governed-edit";
 import { GoalProgressDetails } from "./goal-progress";
 import { StreamingRichText } from "./live-grounding";
@@ -412,10 +413,14 @@ function FundingOptionsBlock({ methods }: FundingOptions) {
 }
 
 function ChatPortfolio(props: z.infer<typeof portfolioSnapshot.schema>) {
-  const { askPrompt, allowRuleCreation } = useContext(ExperienceControls);
+  const { askPrompt, allowRuleCreation, portfolioHistory } = useContext(ExperienceControls);
   const { pendingPortfolio } = useContext(SurfaceActions);
+  const liveReply = useContext(LiveReplyContext);
   return <>
     <PortfolioSnapshotBlock {...props} onExploreAllocation={askPrompt} allowSimulation={pendingPortfolio || Boolean(askPrompt)} />
+    {portfolioHistory && portfolioHistory.length >= 2 && (
+      <PortfolioHistory history={portfolioHistory} autoPlay={liveReply} title="Portfolio growth over time" />
+    )}
     {allowRuleCreation && (
       <InlineGovernedEditBar domainId="wealth" modelId="wealth.portfolio" uxSurfaceId="chat_wealth_portfolio" />
     )}
@@ -743,6 +748,7 @@ type SurfaceControls = {
     completion?: { confirmedAt?: number };
   };
   activeExperienceId?: string;
+  portfolioHistory?: PortfolioHistoryPoint[];
   goalScenarios?: ReadonlyMap<string, GoalSavingsProjection>;
   allowRuleCreation?: boolean;
   simplifyBalanceComparison?: boolean;

@@ -306,6 +306,7 @@ export function Chat({
   return <AssistantRuntimeProvider runtime={runtime}>
     <ExperienceControls.Provider value={{
       activeExperienceId,
+      portfolioHistory: activeProfile?.overview?.portfolioHistory,
       goalScenarios: goalScenarios.bySurface,
       allowRuleCreation: adminChat,
       accountFunding: !adminChat && conversation?.domainId === "wealth" ? {

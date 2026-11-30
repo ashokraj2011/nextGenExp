@@ -30,6 +30,7 @@ export type SlashCommand = {
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   { command: "/portfolio", label: "Portfolio summary", hint: "Show balances & allocation mix", action: "prompt", prompt: "Let me know my portfolio summary." },
+  { command: "/growth", label: "Play portfolio growth", hint: "Animated portfolio growth graph over time", action: "prompt", prompt: "@portfolio-analyst Show my portfolio growth over time" },
   { command: "/goal", label: "Home-buying goal", hint: "Track savings progress & target", action: "prompt", prompt: "Show my home-buying goal and savings progress." },
   { command: "/plan", label: "2-year savings plan", hint: "Interactive contribution simulator", action: "prompt", prompt: "I want to buy a house in two years. Show me how close I am and help me explore a savings plan." },
   { command: "/retirement", label: "Retirement accounts", hint: "Review accounts & beneficiary status", action: "prompt", prompt: "Show my retirement accounts." },
