@@ -286,3 +286,231 @@
   from { transform: translateX(-100%); }
   to { transform: translateX(100%); }
 }
+
+
+/* ============================================================================
+ * Liquid-Painting Surface Motion (ResizeObserver glide, Blueprint SVG trace,
+ * MutationObserver clip-path scan-wipe + blur resolve, GPU chart sweep,
+ * and rAF-gated word-pair streaming)
+ * ========================================================================== */
+@property --cep-trace {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+.cep-smooth-resize {
+  position: relative;
+}
+
+.cep-smooth-resize.is-gliding {
+  overflow: clip;
+  will-change: height;
+  transition: height 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.cep-smooth-resize-inner {
+  display: grid;
+  gap: inherit;
+}
+
+/* Pre-sized Blueprint geometry reservation + dot field + Houdini conic trace */
+.editorial-thread .reply-blueprint {
+  position: relative;
+  min-height: 184px;
+  border-color: transparent;
+  background-color: var(--card-surface, var(--surface));
+  background-image: radial-gradient(color-mix(in srgb, var(--teal-dark, #15803d) 16%, transparent) 1px, transparent 1px);
+  background-size: 15px 15px;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.reply-blueprint::after {
+  display: none;
+}
+
+.blueprint-outline {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.blueprint-outline rect {
+  fill: none;
+  stroke: color-mix(in srgb, var(--teal-dark, #15803d) 46%, var(--line-strong));
+  stroke-width: 1.5;
+  stroke-dasharray: 2 5;
+  stroke-linecap: round;
+}
+
+.blueprint-inner {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: grid;
+  gap: 13px;
+}
+
+.blueprint-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: 100%;
+}
+
+.blueprint-slot {
+  height: 52px;
+  border-radius: 10px;
+  border: 1px dashed color-mix(in srgb, var(--line-strong) 80%, var(--teal-dark, #15803d) 20%);
+  background: color-mix(in srgb, var(--card-surface, var(--surface)) 76%, transparent);
+}
+
+/* Soft word-pair reveal during live prose streaming */
+.cep-stream-word {
+  display: inline;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cep-stream-word {
+    animation: cep-word-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+}
+
+@keyframes cep-word-in {
+  from {
+    opacity: 0;
+    filter: blur(1.2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .blueprint-outline {
+    mask-image: conic-gradient(from -90deg, #000 var(--cep-trace), transparent calc(var(--cep-trace) + 18deg));
+    -webkit-mask-image: conic-gradient(from -90deg, #000 var(--cep-trace), transparent calc(var(--cep-trace) + 18deg));
+    animation: cep-blueprint-trace 740ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  .blueprint-outline rect {
+    animation: cep-blueprint-flow 420ms linear infinite;
+  }
+
+  .blueprint-slot {
+    animation: cep-blueprint-pulse 1.35s ease-in-out infinite;
+  }
+  .blueprint-slot:nth-child(2) { animation-delay: 140ms; }
+  .blueprint-slot:nth-child(3) { animation-delay: 280ms; }
+
+  /* MutationObserver-stamped real card landing: top-to-bottom clip-path scan-wipe + blur resolve */
+  .cep-surface-host [data-surface-land] {
+    will-change: clip-path, opacity, filter, transform;
+    animation:
+      cep-scan-wipe 560ms cubic-bezier(0.22, 1, 0.36, 1) both,
+      cep-blur-resolve 640ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: calc(var(--land-index, 0) * 65ms);
+  }
+
+  /* Pure GPU left-to-right clip-wipe on inline SVG charts inside live replies */
+  .cep-surface-host.is-live-surface :is(
+    .dyn-pie-svg,
+    .dyn-chart-svg,
+    .dyn-line-svg,
+    .savings-chart svg,
+    .goal-chart svg,
+    .portfolio-allocation-bar
+  ) {
+    animation: cep-chart-sweep 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation-delay: 120ms;
+  }
+
+  /* Subtle staggered settle for KPI fact cells inside landing cards */
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card) {
+    animation: cep-tile-settle 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card):nth-child(2) { animation-delay: 55ms; }
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card):nth-child(3) { animation-delay: 110ms; }
+  .cep-surface-host [data-surface-land] :is(.invoked-agent-fact, .dyn-metric-card):nth-child(4) { animation-delay: 165ms; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cep-smooth-resize.is-gliding {
+    transition: none;
+    height: auto !important;
+  }
+  .cep-stream-word {
+    opacity: 1;
+    filter: none;
+    transition: none;
+  }
+  .blueprint-outline,
+  .blueprint-outline rect,
+  .blueprint-slot,
+  .cep-surface-host [data-surface-land],
+  .cep-surface-host.is-live-surface :is(
+    .dyn-pie-svg,
+    .dyn-chart-svg,
+    .dyn-line-svg,
+    .savings-chart svg,
+    .goal-chart svg,
+    .portfolio-allocation-bar
+  ) {
+    animation: none !important;
+    filter: none !important;
+    clip-path: none !important;
+  }
+}
+
+@keyframes cep-blueprint-trace {
+  from { --cep-trace: 0deg; }
+  to { --cep-trace: 360deg; }
+}
+
+@keyframes cep-blueprint-flow {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -14; }
+}
+
+@keyframes cep-blueprint-pulse {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.95; }
+}
+
+@keyframes cep-scan-wipe {
+  from { clip-path: inset(0 0 28% 0 round var(--card-radius-outer, 14px)); }
+  to { clip-path: inset(0 0 0% 0 round var(--card-radius-outer, 14px)); }
+}
+
+@keyframes cep-blur-resolve {
+  from {
+    opacity: 0;
+    filter: blur(2.5px);
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes cep-chart-sweep {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+@keyframes cep-tile-settle {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Loader2 } from "lucide-react";
 import type { Progress } from "../../packages/contracts/api";
 import { RichText } from "./markdown";
@@ -58,8 +58,9 @@ export function LiveGroundingBar({
 }
 
 /**
- * Streams live assistant intro text token-by-token so replies feel immediate (~200ms),
- * while rendering historical turns or reduced-motion sessions instantaneously.
+ * Streams live assistant intro text with rAF-gated soft word-pair reveals (opacity + subtle blur)
+ * so replies melt onto the canvas smoothly, then settles into full RichText Markdown.
+ * Historical turns and reduced-motion sessions render instantaneously.
  */
 export function StreamingRichText({
   text,
@@ -72,44 +73,75 @@ export function StreamingRichText({
   className?: string;
   onStreamComplete?: () => void;
 }) {
-  const [visibleCount, setVisibleCount] = useState(() => {
-    if (!live) return Number.MAX_SAFE_INTEGER;
-    if (typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      return Number.MAX_SAFE_INTEGER;
-    }
-    return Math.min(text.length, 16);
-  });
+  const reduced =
+    typeof window !== "undefined"
+    && typeof window.matchMedia === "function"
+    && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const shouldStream = live && !reduced && text.length > 18;
+  const words = useMemo(() => text.split(/(\s+)/), [text]);
+  const [revealedWords, setRevealedWords] = useState(() => (shouldStream ? 0 : words.length));
   const notifiedRef = useRef(false);
   const completeCallbackRef = useRef(onStreamComplete);
   completeCallbackRef.current = onStreamComplete;
 
   useEffect(() => {
-    if (!live || visibleCount >= text.length) {
+    if (!shouldStream) {
+      setRevealedWords(words.length);
       if (!notifiedRef.current) {
         notifiedRef.current = true;
         completeCallbackRef.current?.();
       }
       return;
     }
-    const timer = window.setInterval(() => {
-      setVisibleCount((curr) => {
-        if (curr >= text.length) {
-          window.clearInterval(timer);
-          return text.length;
-        }
-        // Advance to next word boundary (or ~14 chars) for smooth natural cadence
-        const nextSpace = text.indexOf(" ", curr + 8);
-        return nextSpace === -1 ? text.length : nextSpace + 1;
-      });
-    }, 24);
-    return () => window.clearInterval(timer);
-  }, [live, text, visibleCount]);
 
-  const shown = !live || visibleCount >= text.length ? text : text.slice(0, visibleCount);
-  const stillStreaming = live && visibleCount < text.length;
+    const total = words.length;
+    const stepSize = total > 80 ? 6 : 4; // 2–3 words (plus whitespace tokens) per tick
+    let timer = 0;
+    const raf = window.requestAnimationFrame(() => {
+      setRevealedWords(Math.min(total, stepSize));
+      timer = window.setInterval(() => {
+        setRevealedWords((curr) => {
+          const next = Math.min(total, curr + stepSize);
+          if (next >= total) {
+            window.clearInterval(timer);
+          }
+          return next;
+        });
+      }, 28);
+    });
+
+    return () => {
+      window.cancelAnimationFrame(raf);
+      if (timer) window.clearInterval(timer);
+    };
+  }, [shouldStream, words.length]);
+
+  useEffect(() => {
+    if (revealedWords >= words.length && !notifiedRef.current) {
+      notifiedRef.current = true;
+      completeCallbackRef.current?.();
+    }
+  }, [revealedWords, words.length]);
+
+  const stillStreaming = shouldStream && revealedWords < words.length;
+
+  if (!stillStreaming) {
+    return (
+      <div className="streaming-text-wrap">
+        <RichText text={text} className={className} />
+      </div>
+    );
+  }
+
   return (
-    <div className={stillStreaming ? "streaming-text-wrap is-streaming" : "streaming-text-wrap"}>
-      <RichText text={shown} className={className} />
+    <div className="streaming-text-wrap is-streaming">
+      <p className={className ?? "assistant-reply-text"}>
+        {words.slice(0, revealedWords).map((token, idx) => (
+          <span key={idx} className="cep-stream-word">
+            {token}
+          </span>
+        ))}
+      </p>
     </div>
   );
 }

@@ -28,6 +28,7 @@ import { ExpertiseTurnBanner } from "../nextgen-chat-features";
 import { ReasoningPanel } from "../reasoning-panel";
 import { LiveReplyContext } from "../surface";
 import { LiveCardHandoffContext, staggerIndexStyle, useCardEntrance } from "./card-motion";
+import { ReplyBlueprint, SmoothResizeFrame, SmoothSurfaceHost } from "./smooth-surface";
 import { ConversationControls, homeGoalPrompt, timeFormat } from "./chat-context";
 
 export function StarterPrompts({ disabled, adminChat }: { disabled: boolean; adminChat: boolean }) {
@@ -607,17 +608,13 @@ function ReplyIndicator({ label }: { label: string }) {
 function ReplyLoading() {
   const [showPlaceholder, setShowPlaceholder] = useState(false);
   useEffect(() => {
-    // A fast answer can replace the indicator without flashing a skeleton.
-    const timer = setTimeout(() => setShowPlaceholder(true), 220);
+    // A fast answer can replace the indicator without flashing a blueprint.
+    const timer = setTimeout(() => setShowPlaceholder(true), 160);
     return () => clearTimeout(timer);
   }, []);
   return <div className="reply-loading">
     <ReplyIndicator label="Preparing your reply." />
-    {showPlaceholder && <div className="reply-skeleton" aria-hidden="true">
-      <span className="skeleton-title" />
-      <span className="skeleton-value" />
-      <div className="skeleton-detail"><span /><span /></div>
-    </div>}
+    {showPlaceholder && <ReplyBlueprint />}
   </div>;
 }
 
@@ -771,10 +768,9 @@ export function AssistantMessage() {
             adminChat ? <>
               <span className="sr-only" role="status">{progressLabels[turn.progress]}</span>
               <ReasoningPanel status={turn.status} progress={turn.progress} history={steps} />
-            </> : <>
+            </> : (
               <LiveGroundingBar steps={steps} working={true} hasPreview={Boolean(turn.previewExperience)} />
-              {!turn.previewExperience && <ReplyLoading />}
-            </>
+            )
           )}
           {!adminChat && arrivedLive && turn.status === "completed" && steps.length > 1 && (
             <LiveGroundingBar steps={steps} working={false} />
@@ -799,12 +795,17 @@ export function AssistantMessage() {
           )}
           <LiveReplyContext.Provider value={isLiveReply}>
             <LiveCardHandoffContext.Provider value={handoffContext}>
-              {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
-              {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
-              {!recommendation && companion}
-              {invokedAgentCard}
-              {governedEditCard}
-              {continuityCard}
+              <SmoothResizeFrame live={isLiveReply}>
+                <SmoothSurfaceHost live={isLiveReply}>
+                  {!adminChat && turn.status === "working" && !turn.previewExperience && <ReplyLoading />}
+                  {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
+                  {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
+                  {!recommendation && companion}
+                  {invokedAgentCard}
+                  {governedEditCard}
+                  {continuityCard}
+                </SmoothSurfaceHost>
+              </SmoothResizeFrame>
             </LiveCardHandoffContext.Provider>
           </LiveReplyContext.Provider>
 
