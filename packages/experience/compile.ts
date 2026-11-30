@@ -8,9 +8,10 @@ import type { GoalProgress } from "../contracts/goal-progress";
 import { formatPortfolioAmount, type PortfolioSnapshot } from "../contracts/portfolio";
 import type { RuleGlossary } from "../contracts/rule-glossary";
 import {
-  MAX_SURFACE_BYTES, PZN_CATALOG_ID, dynamicCanvas, fundingOptions, fundingPreview, portfolioSnapshot, ruleCreation, validatePznSurface,
-  type DisplayBlock, type DisplayExperience, type DynamicCanvasProps, type RuleCreationProps,
+  MAX_SURFACE_BYTES, PZN_CATALOG_ID, blueprintSlot, dynamicCanvas, fundingOptions, fundingPreview, portfolioSnapshot, ruleCreation, validatePznPatch, validatePznSurface,
+  type A2uiPatchMessage, type BlueprintSlotProps, type DisplayBlock, type DisplayExperience, type DynamicCanvasProps, type RuleCreationProps,
 } from "../contracts/surface";
+import type { CreateSurfaceMessage } from "@a2ui/web_core/v1_0";
 import type { VerifiedExperience } from "./verify";
 
 import type { InteractiveClickInvocation } from "../contracts/interactive-experience";
@@ -128,14 +129,29 @@ export function compileRuleCreation(props: RuleCreationProps & { glossary: RuleG
   }, [{ component: ruleCreation.name, props }], []);
 }
 
-export function compileChatReply(text: string, outcome: "reply" | "no_match" | "eligible_empty", expiresAt: number): CompiledExperience {
+export function compileChatReply(
+  text: string,
+  outcome: "reply" | "no_match" | "eligible_empty",
+  expiresAt: number,
+  identity?: Pick<DisplayExperience, "experienceId" | "messageId">,
+): CompiledExperience {
   return buildSurface({
     status: outcome === "reply" ? "ready" : "no_match",
     outcome, intro: text, question: null, partial: false, expiresAt,
-  }, [], []);
+  }, [], [], identity);
 }
 
-export function compileDynamicCanvas(intro: string, canvas: DynamicCanvasProps, expiresAt: number): CompiledExperience {
+export function compileDynamicCanvas(
+  intro: string,
+  canvas: DynamicCanvasProps,
+  expiresAt: number,
+  identity?: Pick<DisplayExperience, "experienceId" | "messageId">,
+  pendingSlots?: BlueprintSlotProps[],
+): CompiledExperience {
+  const blocks: DisplayBlock[] = [
+    { component: dynamicCanvas.name, props: canvas },
+    ...(pendingSlots ?? []).map((slot): DisplayBlock => ({ component: blueprintSlot.name, props: slot })),
+  ];
   return buildSurface({
     status: "ready",
     outcome: "ready",
@@ -143,7 +159,69 @@ export function compileDynamicCanvas(intro: string, canvas: DynamicCanvasProps, 
     question: null,
     partial: false,
     expiresAt,
-  }, [{ component: dynamicCanvas.name, props: canvas }], []);
+  }, blocks, [], identity);
+}
+
+export function compileBlueprintSurface(
+  intro: string,
+  slots: BlueprintSlotProps[],
+  expiresAt: number,
+  identity?: Pick<DisplayExperience, "experienceId" | "messageId">,
+  existingBlocks: DisplayBlock[] = [],
+): CompiledExperience {
+  const blocks: DisplayBlock[] = [
+    ...existingBlocks,
+    ...slots.map((slot): DisplayBlock => ({ component: blueprintSlot.name, props: slot })),
+  ];
+  return buildSurface({
+    status: "ready",
+    outcome: "ready",
+    intro,
+    question: null,
+    partial: false,
+    expiresAt,
+  }, blocks, [], identity);
+}
+
+/**
+ * Computes authentic A2UI v1.0 incremental patches (`updateComponents` + `updateDataModel`)
+ * transforming `previous` into `next` on the SAME `surfaceId`. Supports in-place slot
+ * morphing (e.g. `PznBlueprintSlot` -> real verified widget) and appending new children.
+ */
+export function diffSurfaceToA2uiPatches(
+  previous: CreateSurfaceMessage,
+  next: CreateSurfaceMessage,
+): A2uiPatchMessage[] {
+  const surfaceId = next.createSurface.surfaceId;
+  if (previous.createSurface.surfaceId !== surfaceId) return [];
+  const patches: A2uiPatchMessage[] = [];
+  const prevNodes = new Map((previous.createSurface.components ?? []).map((node) => [node.id as string, node]));
+  const changed = (next.createSurface.components ?? []).filter((node) => {
+    const old = prevNodes.get(node.id as string);
+    return !old || JSON.stringify(old) !== JSON.stringify(node);
+  });
+  if (changed.length > 0) {
+    patches.push(validatePznPatch({
+      version: "1.0",
+      updateComponents: {
+        surfaceId,
+        components: changed,
+      },
+    }, surfaceId));
+  }
+  const prevIntro = previous.createSurface.dataModel?.intro;
+  const nextIntro = next.createSurface.dataModel?.intro;
+  if (prevIntro !== nextIntro && typeof nextIntro === "string") {
+    patches.push(validatePznPatch({
+      version: "1.0",
+      updateDataModel: {
+        surfaceId,
+        path: "/intro",
+        value: nextIntro,
+      },
+    }, surfaceId));
+  }
+  return patches;
 }
 
 export function buildSurface(

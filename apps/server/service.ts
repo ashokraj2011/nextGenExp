@@ -36,7 +36,7 @@ import { normalizedIdsSchema, treatmentOverride } from "../../packages/contracts
 import { overviewFundingOrigin, pendingActionsContext, pendingActionsFundingOrigin, workspaceFundingContext } from "../../packages/contracts/workspace";
 import { activeContextCatalog, fixtureRejections, tsFixtures } from "../../packages/ts-adapter";
 import { contentCatalog, lookupContent, modelBundle, resolveCandidates } from "../../packages/experience/content";
-import { compileChatReply, compileDynamicCanvas, compileExperience, compileFundingOptions, compileFundingPreview, compileRuleCreation, makeId, type CompiledExperience } from "../../packages/experience/compile";
+import { compileBlueprintSurface, compileChatReply, compileDynamicCanvas, compileExperience, compileFundingOptions, compileFundingPreview, compileRuleCreation, makeId, type CompiledExperience } from "../../packages/experience/compile";
 import { verifyContextProposal, verifyRoute, requireCheck, Rejected } from "../../packages/experience/verify";
 import { precompilePublishedLayoutToolBlocks } from "./ui-layouts";
 import type { SphotonCatalogService } from "./sphoton-catalog";
@@ -671,6 +671,28 @@ export class ExperienceService {
             const conv = this.store.conversation(initial.scope.conversationId, initial.scope.principalId);
             const persona = findProfileById(conv.personaId);
             const audience = conv.audience === "admin" || Boolean(initial.operatorName) ? "operator" : "customer";
+            const agentSurfaceIdentity = { experienceId: makeId("exp"), messageId: makeId("msg") };
+            const initialAgentSlots = targetAgent.toolRefs.slice(0, 2).map((toolRef, idx) => ({
+              slotId: `slot_agent_tool_${idx + 1}`,
+              label: `Running @${targetAgent.handle} · ${toolRef.split("@")[0]}`,
+              toolRef,
+              kind: (toolRef.includes("portfolio") || toolRef.includes("goal") ? "chart" : "metrics") as "chart" | "metrics",
+              detail: `Verifying live data under ${targetAgent.governanceMode.replace("_", " ")} guardrails…`,
+            }));
+            if (initialAgentSlots.length > 0) {
+              const slotSurface = compileBlueprintSurface(
+                `Invoking @${targetAgent.handle} (${targetAgent.name})…`,
+                initialAgentSlots,
+                this.now() + DECISION_TTL,
+                agentSurfaceIdentity,
+              );
+              this.store.publishSurfaceStep(
+                id,
+                slotSurface,
+                { sourceTool: `@${targetAgent.handle}`, pendingSlots: initialAgentSlots.length, emitLegacyPreview: false },
+                this.now(),
+              );
+            }
             const outcome = await domainTools.customAgents.executeAgentTurn({
               agent: targetAgent,
               prompt: mention.prompt,
@@ -680,7 +702,7 @@ export class ExperienceService {
               actorName: initial.operatorName ?? persona?.displayName,
             });
             const now = this.now();
-            const result = compileChatReply(outcome.replyText, "reply", now + DECISION_TTL);
+            const result = compileChatReply(outcome.replyText, "reply", now + DECISION_TTL, agentSurfaceIdentity);
             this.store.update(id, (row) => {
               row.public.actionMode = "verified_experience";
               row.public.invokedAgent = outcome.invokedAgent;
@@ -1283,6 +1305,7 @@ export class ExperienceService {
             : st === "compose" ? "composition"
             : "verifying"
         );
+        const dynamicSurfaceIdentity = { experienceId: makeId("exp"), messageId: makeId("msg") };
         const generatedRaw = await generateDynamicUi({
           prompt: scopedPrompt,
           profileSummary,
@@ -1296,6 +1319,18 @@ export class ExperienceService {
           dataDir: domainTools.dataDir,
           harness: runtime.harness,
           onStage: (entry) => this.store.recordHarnessStage(id, entry, harnessStageProgress(entry.stage), this.now()),
+          onProgressiveSurface: (update) => {
+            const stepExpires = this.now() + DECISION_TTL;
+            const compiled = update.canvas
+              ? compileDynamicCanvas(update.intro, update.canvas, stepExpires, dynamicSurfaceIdentity, update.pendingSlots)
+              : compileBlueprintSurface(update.intro, update.pendingSlots, stepExpires, dynamicSurfaceIdentity);
+            this.store.publishSurfaceStep(
+              id,
+              compiled,
+              { sourceTool: update.sourceTool, pendingSlots: update.pendingSlots.length, emitLegacyPreview: false },
+              this.now(),
+            );
+          },
           portfolioSnapshots: domainTools.portfolioSnapshots,
           goalProgressProvider: domainTools.goalProgressProvider,
           opsStore: domainTools.opsStore,
@@ -1335,7 +1370,7 @@ export class ExperienceService {
           tradeStore: domainTools.tradeStore,
           signal,
         });
-        const dynamicResult = compileDynamicCanvas(generated.intro, governedCanvas, now + DECISION_TTL);
+        const dynamicResult = compileDynamicCanvas(generated.intro, governedCanvas, now + DECISION_TTL, dynamicSurfaceIdentity);
         const chatBudget = DEFAULT_SPHOTON_CHANNEL_BUDGETS[0];
         const dynArbitration = arbitrateExperienceSurface({
           budget: chatBudget,
@@ -1707,6 +1742,27 @@ export class ExperienceService {
       if (showGoal && !emptyEligibility && !turn.goalProgress) {
         stage = "goal";
         this.store.progress(id, "goal", this.now());
+        const goalSurfaceIdentity = turn.public.previewExperience ?? { experienceId: makeId("exp"), messageId: makeId("msg") };
+        if (!turn.public.previewExperience) {
+          const initialGoalSlot = compileBlueprintSurface(
+            "Reading your verified home-buying goal…",
+            [{
+              slotId: "slot_goal",
+              label: "Loading verified savings goal progress",
+              toolRef: "goal.progress.read@1.0.0",
+              kind: "chart",
+              detail: "Fetching monthly savings history and target trajectory…",
+            }],
+            expiresAt,
+            goalSurfaceIdentity,
+          );
+          this.store.publishSurfaceStep(
+            id,
+            initialGoalSlot,
+            { sourceTool: "goal.progress.read@1.0.0", pendingSlots: 1, emitLegacyPreview: false },
+            this.now(),
+          );
+        }
         const result = await runtime.registry(turn, "goalScopeId", 1, signal, async (call) => (
           call("goal", { ...asRef(turn), routeDecisionId: route.routeDecisionId })
         ));
@@ -1720,6 +1776,38 @@ export class ExperienceService {
           row.goalProgress = progress;
           row.trace.markers.goalResolved = this.now();
         });
+        const latestSaved = progress.history.at(-1)?.savedCents ?? 0;
+        const pct = progress.targetCents > 0 ? Math.min(100, Math.round((latestSaved / progress.targetCents) * 100)) : 0;
+        const partialGoalSurface = compileBlueprintSurface(
+          "Verified goal progress loaded — preparing personalized plan…",
+          [{
+            slotId: "slot_goal_compose",
+            label: "Composing personalized savings options",
+            toolRef: "experience.composer@1.0.0",
+            kind: "recommendations",
+            detail: "Verifying eligible next steps and savings scenarios…",
+          }],
+          expiresAt,
+          goalSurfaceIdentity,
+          [{
+            component: "PznFactSummary",
+            props: {
+              title: "Verified Home Savings Progress",
+              body: `Loaded live savings history (${progress.history.length} months tracked) for your home-buying goal.`,
+              facts: [
+                { label: "Saved So Far", value: `$${Math.round(latestSaved / 100).toLocaleString()}` },
+                { label: "Target Goal", value: `$${Math.round(progress.targetCents / 100).toLocaleString()}` },
+                { label: "Funded", value: `${pct}%` },
+              ],
+            },
+          }],
+        );
+        this.store.publishSurfaceStep(
+          id,
+          partialGoalSurface,
+          { sourceTool: "goal.progress.read@1.0.0", pendingSlots: 1, emitLegacyPreview: false },
+          this.now(),
+        );
         turn = current();
       }
       const goalProgress = showGoal ? turn.goalProgress : undefined;

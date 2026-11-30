@@ -820,6 +820,12 @@ export function AssistantMessage() {
                     : "Governed"}
               </span>
             )}
+            {turn.a2uiStream && turn.status === "working" && (
+              <span className="a2ui-stream-pill" title={`Streaming A2UI v1.0 patches on surface ${turn.a2uiStream.surfaceId}`}>
+                A2UI · {turn.a2uiStream.patchCount} patch{turn.a2uiStream.patchCount === 1 ? "" : "es"}
+                {turn.a2uiStream.activeSlots > 0 ? ` · ${turn.a2uiStream.activeSlots} live` : ""}
+              </span>
+            )}
             <span className="turn-meta">{timeFormat.format(new Date(turn.createdAt))}</span>
           </header>
 
@@ -858,7 +864,9 @@ export function AssistantMessage() {
                 <SmoothSurfaceHost live={isLiveReply}>
                   {!adminChat && turn.status === "working" && !turn.previewExperience && <ReplyLoading />}
                   {(turn.status !== "working" || turn.previewExperience) && <MessagePrimitive.Parts components={replyParts} />}
-                  {!adminChat && turn.status === "working" && turn.previewExperience && <ReplyIndicator label="Checking for recommendations." />}
+                  {!adminChat && turn.status === "working" && turn.previewExperience
+                    && !turn.previewExperience.blocks.some((b) => b.component === "PznBlueprintSlot")
+                    && <ReplyIndicator label="Checking for recommendations." />}
                   {!recommendation && companion}
                   {invokedAgentCard}
                   {showStandaloneGrowthGraph && portfolioHistory && (

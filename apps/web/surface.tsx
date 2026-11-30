@@ -16,8 +16,8 @@ import type { GoalSavingsProjection } from "../../packages/contracts/goal-progre
 import { accountPortalPath } from "../../packages/contracts/workspace";
 import { formatPortfolioAmount, type PortfolioHistoryPoint } from "../../packages/contracts/portfolio";
 import {
-  PZN_CATALOG_ID, FOLLOW_UP_EVENT, boundWidget, widgetWizard, contentCard, comparison, stepList, metricSummary, experienceRoot, followUpButton, ruleCreation, portfolioSnapshot,
-  capabilityForm, customForm, factSummary, layoutText, dynamicCanvas, savingsChart, savingsMetric, fundingOptions, fundingPreview, goalProgressCard, retirementAccounts, validatePznSurface, type DisplayBlock, type DisplayExperience,
+  PZN_CATALOG_ID, FOLLOW_UP_EVENT, blueprintSlot, boundWidget, widgetWizard, contentCard, comparison, stepList, metricSummary, experienceRoot, followUpButton, ruleCreation, portfolioSnapshot,
+  capabilityForm, customForm, factSummary, layoutText, dynamicCanvas, savingsChart, savingsMetric, fundingOptions, fundingPreview, goalProgressCard, retirementAccounts, validatePznSurface, type BlueprintSlotProps, type DisplayBlock, type DisplayExperience,
 } from "../../packages/contracts/surface";
 import { DynamicCanvasBlock } from "./dynamic-canvas";
 import { PortfolioSnapshotBlock } from "./portfolio-snapshot";
@@ -455,6 +455,59 @@ function BalanceComparisonCard({ columns, sources, disclosures }: ComparisonProp
   </section>;
 }
 
+function BlueprintSlotCard({ slotId, label, toolRef, kind = "card", detail }: BlueprintSlotProps) {
+  return (
+    <section
+      className={`a2ui-blueprint-slot reply-blueprint is-kind-${kind}`}
+      data-slot-id={slotId}
+      aria-busy="true"
+      aria-label={label}
+    >
+      <svg className="blueprint-outline" preserveAspectRatio="none" aria-hidden="true">
+        <rect x="1" y="1" width="calc(100% - 2px)" height="calc(100% - 2px)" rx="13" ry="13" />
+      </svg>
+      <div className="a2ui-blueprint-head">
+        <span className="a2ui-blueprint-label">
+          <span className="a2ui-blueprint-dot" aria-hidden="true" />
+          {label}
+        </span>
+        {toolRef && <code className="a2ui-blueprint-tool">{toolRef}</code>}
+      </div>
+      {detail && <p className="a2ui-blueprint-detail">{detail}</p>}
+      <div className="a2ui-blueprint-body" aria-hidden="true">
+        {kind === "metrics" && (
+          <div className="blueprint-kpi-row">
+            <div className="blueprint-slot" />
+            <div className="blueprint-slot" />
+            <div className="blueprint-slot" />
+          </div>
+        )}
+        {kind === "chart" && (
+          <div className="a2ui-blueprint-chart">
+            <svg viewBox="0 0 320 68" preserveAspectRatio="none" className="a2ui-blueprint-wave">
+              <path d="M 4 56 Q 60 36, 118 44 T 226 24 T 316 14" />
+            </svg>
+            <div className="a2ui-blueprint-scrubber" />
+          </div>
+        )}
+        {kind === "table" && (
+          <div className="a2ui-blueprint-rows">
+            <span className="is-hdr" />
+            <span />
+            <span />
+          </div>
+        )}
+        {(kind === "card" || kind === "recommendations" || kind === "list") && (
+          <div className="a2ui-blueprint-lines">
+            <span className="is-wide" />
+            <span className="is-mid" />
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function ContentBlock({ block, form, onAction }: {
   block: DisplayBlock; form?: { experienceId: string; componentId: string; enabled: boolean }; onAction?: (id: string) => void;
 }) {
@@ -475,6 +528,7 @@ function ContentBlock({ block, form, onAction }: {
   if (block.component === customForm.name) return <CustomFormBlock {...block.props} />;
   if (block.component === boundWidget.name) return <BoundWidgetBlock {...block.props} />;
   if (block.component === widgetWizard.name) return <WidgetWizardBlock {...block.props} />;
+  if (block.component === blueprintSlot.name) return <BlueprintSlotCard {...block.props} />;
   if (block.component === dynamicCanvas.name) return <DynamicCanvasBlock {...block.props} onFollowUp={controls.askPrompt}
     onAction={inlineAction} />;
   if (block.component === ruleCreation.name) return <RuleBlock {...block.props} />;
@@ -644,6 +698,7 @@ const pznCatalog = new Catalog<ReactCatalogComponent>(PZN_CATALOG_ID, "1.0", [
   createComponentImplementation(customForm, ({ props }) => <CustomFormBlock {...props} />),
   createComponentImplementation(boundWidget, ({ props }) => <BoundWidgetBlock {...props} />),
   createComponentImplementation(widgetWizard, ({ props }) => <WidgetWizardBlock {...props} />),
+  createComponentImplementation(blueprintSlot, ({ props }) => <BlueprintSlotCard {...props} />),
   createComponentImplementation(dynamicCanvas, ({ props, context }) => {
     const controls = useContext(ExperienceControls);
     const { enabled } = useContext(SurfaceActions);
@@ -705,13 +760,25 @@ export function MountedSurface({ input, id, onAction, basic, onRendered }: {
     try {
       const message = basic ? CreateSurfaceMessageSchema.parse(input) : validatePznSurface(input, id);
       const next = message.createSurface;
-      const extendsPrevious = !basic && previous?.createSurface.components?.every((old) =>
-        next.components?.some((node) => node.id === old.id && node.component === old.component));
-      if (previous && extendsPrevious && next.components) {
-        // Update the existing nodes so a customer can keep a slider or disclosure open.
-        const byId = new Map(previous.createSurface.components?.map((node) => [node.id, node]));
+      const canPatchInPlace = !basic && Boolean(previous) && previous?.createSurface.surfaceId === next.surfaceId && Boolean(next.components?.length);
+      if (previous && canPatchInPlace && next.components) {
+        // Apply true A2UI v1.0 incremental updateComponents patches in-place on the live SurfaceModel.
+        // This morphs PznBlueprintSlot nodes directly into verified widgets without tearing down sibling cards.
+        const prevComponents = previous.createSurface.components ?? [];
+        const byId = new Map(prevComponents.map((node) => [node.id, node]));
+        const nextIds = new Set(next.components.map((node) => node.id));
         const changes = next.components.filter((node) => JSON.stringify(node) !== JSON.stringify(byId.get(node.id)));
-        if (changes.length) processor.processMessages([{ version: "1.0", updateComponents: { surfaceId: id, components: changes } }]);
+        if (changes.length) {
+          processor.processMessages([{ version: "1.0", updateComponents: { surfaceId: id, components: changes } }]);
+        }
+        const liveSurface = processor.getSurface(id);
+        if (liveSurface) {
+          for (const oldNode of prevComponents) {
+            if (oldNode.id !== "root" && !nextIds.has(oldNode.id) && liveSurface.componentsModel.has(oldNode.id)) {
+              liveSurface.componentsModel.removeComponent(oldNode.id);
+            }
+          }
+        }
         if (previous.createSurface.dataModel?.intro !== next.dataModel?.intro) {
           processor.processMessages([{ version: "1.0", updateDataModel: { surfaceId: id, path: "/intro", value: next.dataModel?.intro } }]);
         }

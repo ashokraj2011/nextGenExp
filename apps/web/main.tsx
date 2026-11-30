@@ -309,8 +309,11 @@ function App() {
         if (existing.experience && existing.experience.experienceId === turn.experience?.experienceId) {
           updated = { ...turn, experience: existing.experience };
         } else if (existing.previewExperience && turn.status === "working") {
-          // A poll started before the preview event can arrive after it.
-          updated = { ...turn, previewExperience: existing.previewExperience };
+          // A poll started before the preview/patch event can arrive after it; keep the higher patchCount.
+          const keepExisting = (existing.a2uiStream?.patchCount ?? 1) >= (turn.a2uiStream?.patchCount ?? 0);
+          updated = keepExisting
+            ? { ...turn, previewExperience: existing.previewExperience, a2uiStream: existing.a2uiStream ?? turn.a2uiStream }
+            : turn;
         }
         return { ...previous, turns: previous.turns.map((item) => item.id === turn.id ? updated : item) };
       }
@@ -351,6 +354,61 @@ function App() {
             };
           }),
         } : previous);
+      });
+      stream.addEventListener("a2ui.surface", (event) => {
+        const sequence = Number(event.lastEventId);
+        if (!alive || sequence <= seen) return;
+        seen = sequence;
+        const payload = JSON.parse(event.data).payload as {
+          surfaceId: string;
+          sourceTool?: string;
+          pendingSlots: number;
+          experience: NonNullable<TurnView["previewExperience"]>;
+        };
+        setConversation((previous) => previous && {
+          ...previous,
+          turns: previous.turns.map((turn) => turn.id === id && turn.status === "working"
+            ? {
+                ...turn,
+                previewExperience: payload.experience,
+                a2uiStream: {
+                  surfaceId: payload.surfaceId,
+                  patchCount: 1,
+                  activeSlots: payload.pendingSlots,
+                  ...(payload.sourceTool ? { lastSourceTool: payload.sourceTool } : {}),
+                },
+              }
+            : turn),
+        });
+      });
+      stream.addEventListener("a2ui.patch", (event) => {
+        const sequence = Number(event.lastEventId);
+        if (!alive || sequence <= seen) return;
+        seen = sequence;
+        const payload = JSON.parse(event.data).payload as {
+          surfaceId: string;
+          patchIndex: number;
+          sourceTool?: string;
+          pendingSlots: number;
+          messages: NonNullable<NonNullable<TurnView["a2uiStream"]>["patches"]>;
+          experience: NonNullable<TurnView["previewExperience"]>;
+        };
+        setConversation((previous) => previous && {
+          ...previous,
+          turns: previous.turns.map((turn) => turn.id === id && turn.status === "working"
+            ? {
+                ...turn,
+                previewExperience: payload.experience,
+                a2uiStream: {
+                  surfaceId: payload.surfaceId,
+                  patchCount: payload.patchIndex,
+                  activeSlots: payload.pendingSlots,
+                  ...(payload.sourceTool ? { lastSourceTool: payload.sourceTool } : {}),
+                  patches: [...(turn.a2uiStream?.patches ?? []), ...payload.messages].slice(-24),
+                },
+              }
+            : turn),
+        });
       });
       stream.addEventListener("experience.preview", (event) => {
         const sequence = Number(event.lastEventId);

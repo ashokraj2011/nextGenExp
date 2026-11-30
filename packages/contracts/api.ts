@@ -194,6 +194,14 @@ export type TurnView = {
   invokedAgent?: import("./custom-agents").InvokedAgentSummary;
   /** Read-only, verified account surface published while recommendations are pending. */
   previewExperience?: DisplayExperience;
+  /** Live progressive A2UI streaming status & accumulated protocol patches for this turn. */
+  a2uiStream?: {
+    surfaceId: string;
+    patchCount: number;
+    activeSlots: number;
+    lastSourceTool?: string;
+    patches?: import("./surface").A2uiPatchMessage[];
+  };
   experience?: DisplayExperience;
   failureCode?: FailureCode;
   retryOf?: string;
@@ -260,7 +268,7 @@ export type Bootstrap = {
   inspectorEnabled: boolean;
 };
 export type TurnAccepted = { turnId: string; eventsUrl: string; turn: TurnView; conversation: Conversation };
-export type PublicEventType = "turn.accepted" | "turn.status" | "experience.preview" | "experience.ready" | "turn.failed" | "turn.cancelled";
+export type PublicEventType = "turn.accepted" | "turn.status" | "experience.preview" | "a2ui.surface" | "a2ui.patch" | "experience.ready" | "turn.failed" | "turn.cancelled";
 export type PublicEvent = {
   eventId: string;
   sequence: number;

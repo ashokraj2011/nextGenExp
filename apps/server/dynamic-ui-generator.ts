@@ -18,7 +18,7 @@ import type { ActionFlowStore } from "./action-flow-store";
 import { parseStockPositionPrompt, parseStockTradePrompt, type SettlementCallback, type TradeStore } from "./trade-store";
 import { connectorInvokeToolRef, domainWriteToolRef } from "./runtime";
 import { generateWidgetFromText } from "./widget-library";
-import { runDynamicUiHarness } from "./dynamic-ui-harness";
+import { runDynamicUiHarness, type ProgressiveSurfaceUpdate } from "./dynamic-ui-harness";
 import {
   buildActionFlowCanvas,
   buildApprovalQueueCanvas,
@@ -801,6 +801,7 @@ export async function generateDynamicUi(input: {
   dataDir: string;
   harness?: AgenticHarness;
   onStage?: (stage: HarnessStageRecord) => void | Promise<void>;
+  onProgressiveSurface?: (update: ProgressiveSurfaceUpdate) => void;
   portfolioSnapshots?: PortfolioSnapshotProvider;
   goalProgressProvider?: GoalProgressProvider;
   opsStore?: OpsIncidentStore;
@@ -826,7 +827,7 @@ export async function generateDynamicUi(input: {
   signal?: AbortSignal;
 }): Promise<{ intro: string; canvas: DynamicCanvasProps }> {
   const {
-    prompt, profileSummary, recentContext, rollingSummary, userMemorySummary, previousCanvas, emotionalState, pendingClarification, gateway, dataDir, harness, onStage, portfolioSnapshots, goalProgressProvider, opsStore, salesStore, connectorStore, approvalStore,
+    prompt, profileSummary, recentContext, rollingSummary, userMemorySummary, previousCanvas, emotionalState, pendingClarification, gateway, dataDir, harness, onStage, onProgressiveSurface, portfolioSnapshots, goalProgressProvider, opsStore, salesStore, connectorStore, approvalStore,
     tradeStore, matchedActionFlow, personaId, conversationId, principalId, onTradeSettle, requesterName, semanticRoute, tradeContinuation, signal,
   } = input;
 
@@ -980,6 +981,7 @@ export async function generateDynamicUi(input: {
       dataDir,
       harness,
       onStage,
+      onProgressiveSurface,
       portfolioSnapshots,
       goalProgressProvider,
       tradeStore,

@@ -6,6 +6,7 @@ import {
   type DynamicCanvasProps,
   type DynamicHarnessTrace,
 } from "../../packages/contracts/dynamic-canvas";
+import type { BlueprintSlotProps } from "../../packages/contracts/surface";
 import { resolveClarificationReply, type PendingClarificationState } from "./chat-history";
 import { principalFor } from "./runtime";
 import type { PortfolioSnapshotProvider } from "../../packages/portfolio-snapshot";
@@ -372,19 +373,132 @@ async function callLlmStage(
   }
 }
 
-export async function fetchGroundedData(input: {
+export type ProgressiveSurfaceUpdate = {
+  intro: string;
+  canvas?: DynamicCanvasProps;
+  pendingSlots: BlueprintSlotProps[];
+  sourceTool: string;
+};
+
+function blueprintSlotForSource(source: HarnessSourceId): BlueprintSlotProps | null {
+  switch (source) {
+    case "portfolio_snapshot":
+      return {
+        slotId: "slot_portfolio",
+        label: "Loading live portfolio snapshot",
+        toolRef: "portfolio.snapshot.read@1.0.0",
+        kind: "metrics",
+        detail: "Fetching verified equities, fixed income & cash balances…",
+      };
+    case "goal_progress":
+      return {
+        slotId: "slot_goal",
+        label: "Loading savings goal progress",
+        toolRef: "goal.progress.read@1.0.0",
+        kind: "chart",
+        detail: "Reading verified goal history & target trajectory…",
+      };
+    case "stock_holdings":
+      return {
+        slotId: "slot_holdings",
+        label: "Loading live equity holdings",
+        toolRef: "holdings.sectors.read@1.0.0",
+        kind: "table",
+        detail: "Fetching share positions, sector mix & unrealized P/L…",
+      };
+    case "customer_balances":
+      return {
+        slotId: "slot_customer360",
+        label: "Checking Customer 360 signals",
+        toolRef: "cep.customer360.read@1.0.0",
+        kind: "card",
+        detail: "Verifying funding status, balances & eligibility…",
+      };
+    default:
+      return null;
+  }
+}
+
+function buildProgressiveCanvasSnapshot(
+  plan: DynamicUiPlan,
+  partial: {
+    portfolio?: FetchedGroundedData["portfolio"];
+    goal?: FetchedGroundedData["goal"];
+    holdings?: FetchedGroundedData["holdings"];
+    sourceLabels: string[];
+  },
+): DynamicCanvasProps | undefined {
+  const nodes: DynamicCanvasNode[] = [];
+  if (partial.portfolio) {
+    const p = partial.portfolio;
+    nodes.push({
+      type: "metrics",
+      items: [
+        { label: "Total Portfolio", value: fmtUsd(p.totalCents), delta: p.asOf ? `As of ${p.asOf}` : "Live verified" },
+        { label: "Equities", value: fmtUsd(p.equityCents), delta: `${pct1(p.equityCents, p.totalCents)}%` },
+        { label: "Fixed Income", value: fmtUsd(p.fixedIncomeCents), delta: `${pct1(p.fixedIncomeCents, p.totalCents)}%` },
+        { label: "Cash Available", value: fmtUsd(p.cashCents), delta: `${pct1(p.cashCents, p.totalCents)}%` },
+      ],
+    });
+  }
+  if (partial.goal && partial.goal.targetCents > 0) {
+    nodes.push({
+      type: "progress",
+      label: "Savings goal progress",
+      current: Math.round(partial.goal.savedCents / 100),
+      target: Math.round(partial.goal.targetCents / 100),
+      currentDisplay: fmtUsd(partial.goal.savedCents),
+      targetDisplay: fmtUsd(partial.goal.targetCents),
+    });
+  }
+  if (partial.holdings && partial.holdings.length > 0) {
+    nodes.push({
+      type: "table",
+      caption: "Verified Holdings",
+      columns: ["Symbol", "Shares", "Market Value", "Unrealized P/L"],
+      rows: partial.holdings.slice(0, 6).map((h) => [
+        `${h.symbol} · ${h.name}`,
+        String(h.shares),
+        fmtUsd(h.marketValueCents),
+        `${h.unrealizedPlCents >= 0 ? "+" : ""}${fmtUsd(h.unrealizedPlCents)}`,
+      ]),
+    });
+  }
+  if (!nodes.length) return undefined;
+  const rawTitle = plan.resolvedGoal.trim();
+  const cleanTitle = rawTitle.length <= 76 ? rawTitle : `${rawTitle.slice(0, 76).replace(/\s+\S*$/, "")}…`;
+  return {
+    title: cleanTitle,
+    badge: "Live A2UI Stream",
+    subtitle: `Streaming verified data from ${partial.sourceLabels.join(" · ")}`,
+    generatedBy: "synthesizer",
+    dataSource: partial.sourceLabels.join(" + ") || "sfield live tools",
+    nodes,
+    disclaimer: "Live verified metrics streaming as each sfield tool completes.",
+  };
+}
+
+async function fetchGroundedData(input: {
   plan: DynamicUiPlan;
   personaId?: string;
   portfolioSnapshots?: PortfolioSnapshotProvider;
   goalProgressProvider?: GoalProgressProvider;
   tradeStore?: TradeStore;
   recentContext?: string;
+  onProgressiveSurface?: (update: ProgressiveSurfaceUpdate) => void;
   signal?: AbortSignal;
 }): Promise<FetchedGroundedData> {
   const persona = input.personaId ? findProfileById(input.personaId) : undefined;
   const sourceLabels: string[] = [];
   const textSections: string[] = [];
   const needed = new Set(input.plan.neededSources);
+  const completedSources = new Set<HarnessSourceId>();
+
+  const remainingSlots = (): BlueprintSlotProps[] =>
+    input.plan.neededSources
+      .filter((s) => !completedSources.has(s))
+      .map(blueprintSlotForSource)
+      .filter((slot): slot is BlueprintSlotProps => Boolean(slot));
 
   let portfolio: FetchedGroundedData["portfolio"];
   if (persona && (needed.has("portfolio_snapshot") || needed.has("customer_balances") || needed.has("stock_holdings"))) {
@@ -404,6 +518,7 @@ export async function fetchGroundedData(input: {
       cashCents,
       asOf: liveSnap?.asOf?.slice(0, 10),
     };
+    completedSources.add("portfolio_snapshot");
     sourceLabels.push(liveSnap ? "Live Portfolio Snapshot" : "Customer 360 Portfolio");
     textSections.push([
       `LIVE PORTFOLIO SNAPSHOT${portfolio.asOf ? ` (As of ${portfolio.asOf})` : ""}:`,
@@ -413,6 +528,22 @@ export async function fetchGroundedData(input: {
       `- Invested Subtotal: ${fmtUsd(investedCents)} (${pct1(investedCents, totalCents)}%)`,
       `- Cash: ${fmtUsd(cashCents)} (${pct1(cashCents, totalCents)}%)`,
     ].join("\n"));
+    if (input.onProgressiveSurface) {
+      const pending = remainingSlots();
+      const canvas = buildProgressiveCanvasSnapshot(input.plan, { portfolio, sourceLabels });
+      input.onProgressiveSurface({
+        intro: pending.length > 0 ? "Streaming verified portfolio data while remaining tools finish…" : "Verified portfolio loaded — composing final view…",
+        canvas,
+        pendingSlots: pending.length > 0 ? pending : [{
+          slotId: "slot_compose",
+          label: "Composing tailored analysis",
+          toolRef: "experience.composer@1.0.0",
+          kind: "card",
+          detail: "Building final verified layout from loaded tools…",
+        }],
+        sourceTool: "portfolio.snapshot.read@1.0.0",
+      });
+    }
   }
 
   let goal: FetchedGroundedData["goal"];
@@ -422,6 +553,7 @@ export async function fetchGroundedData(input: {
       : null;
     const savedCents = liveGoal?.history?.at(-1)?.savedCents ?? persona.homeGoalSavedCents;
     const targetCents = liveGoal?.targetCents ?? persona.homeGoalTargetCents;
+    completedSources.add("goal_progress");
     if (targetCents > 0) {
       goal = { savedCents, targetCents };
       sourceLabels.push("Goal Progress");
@@ -429,10 +561,27 @@ export async function fetchGroundedData(input: {
       textSections.push(
         `HOME SAVINGS GOAL: ${fmtUsd(savedCents)} saved of ${fmtUsd(targetCents)} target (${gp}% funded, ${fmtUsd(Math.max(0, targetCents - savedCents))} remaining).`,
       );
+      if (input.onProgressiveSurface) {
+        const pending = remainingSlots();
+        const canvas = buildProgressiveCanvasSnapshot(input.plan, { portfolio, goal, sourceLabels });
+        input.onProgressiveSurface({
+          intro: pending.length > 0 ? "Loaded portfolio & goal progress — waiting on remaining tools…" : "All verified tools loaded — finalizing composition…",
+          canvas,
+          pendingSlots: pending.length > 0 ? pending : [{
+            slotId: "slot_compose",
+            label: "Composing tailored analysis",
+            toolRef: "experience.composer@1.0.0",
+            kind: "card",
+            detail: "Finalizing charts and insights from verified data…",
+          }],
+          sourceTool: "goal.progress.read@1.0.0",
+        });
+      }
     }
   }
 
   if (persona && needed.has("customer_balances")) {
+    completedSources.add("customer_balances");
     sourceLabels.push("Customer 360");
     textSections.push([
       `CUSTOMER 360 PROFILE:`,
@@ -446,6 +595,7 @@ export async function fetchGroundedData(input: {
   if (persona && input.tradeStore && needed.has("stock_holdings")) {
     const snap = input.tradeStore.snapshotFor(persona.personaId);
     const active = snap.holdings.filter((h) => h.shares > 0);
+    completedSources.add("stock_holdings");
     if (active.length) {
       holdings = active.map((h) => ({
         symbol: h.symbol,
@@ -463,6 +613,22 @@ export async function fetchGroundedData(input: {
           (h) => `- ${h.symbol} (${h.name}): ${h.shares} sh, market value ${fmtUsd(h.marketValueCents)}, P/L ${h.unrealizedPlCents >= 0 ? "+" : ""}${fmtUsd(h.unrealizedPlCents)}`,
         ),
       ].join("\n"));
+      if (input.onProgressiveSurface) {
+        const pending = remainingSlots();
+        const canvas = buildProgressiveCanvasSnapshot(input.plan, { portfolio, goal, holdings, sourceLabels });
+        input.onProgressiveSurface({
+          intro: "Loaded live holdings — finalizing visual composition…",
+          canvas,
+          pendingSlots: pending.length > 0 ? pending : [{
+            slotId: "slot_compose",
+            label: "Composing tailored analysis",
+            toolRef: "experience.composer@1.0.0",
+            kind: "card",
+            detail: "Synthesizing verified visuals and takeaways…",
+          }],
+          sourceTool: "holdings.sectors.read@1.0.0",
+        });
+      }
     }
   }
 
@@ -943,6 +1109,7 @@ export async function runDynamicUiHarness(input: {
   goalProgressProvider?: GoalProgressProvider;
   tradeStore?: TradeStore;
   onStage?: (stage: HarnessStageRecord) => void | Promise<void>;
+  onProgressiveSurface?: (update: ProgressiveSurfaceUpdate) => void;
   signal?: AbortSignal;
 }): Promise<{ intro: string; canvas: DynamicCanvasProps }> {
   const clarificationHit = resolveClarificationReply(input.prompt, input.pendingClarification);
@@ -1051,6 +1218,18 @@ export async function runDynamicUiHarness(input: {
 
     // ── STAGE 2: GATHER / FETCH ──
     gather: async (plan) => {
+      if (input.onProgressiveSurface) {
+        const initialSlots = plan.neededSources
+          .map(blueprintSlotForSource)
+          .filter((slot): slot is BlueprintSlotProps => Boolean(slot));
+        if (initialSlots.length > 0) {
+          input.onProgressiveSurface({
+            intro: `Connecting to ${initialSlots.length} live data tool${initialSlots.length === 1 ? "" : "s"}…`,
+            pendingSlots: initialSlots,
+            sourceTool: "harness.plan@1.0.0",
+          });
+        }
+      }
       const fetched = await fetchGroundedData({
         plan,
         personaId: input.personaId,
@@ -1058,6 +1237,7 @@ export async function runDynamicUiHarness(input: {
         goalProgressProvider: input.goalProgressProvider,
         tradeStore: input.tradeStore,
         recentContext: enrichedRecent || input.recentContext,
+        onProgressiveSurface: input.onProgressiveSurface,
         signal: input.signal,
       });
       const portfolioNote = fetched.portfolio

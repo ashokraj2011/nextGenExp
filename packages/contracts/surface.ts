@@ -1,5 +1,13 @@
-import { Catalog, ChildListSchema, CreateSurfaceMessageSchema, DynamicStringSchema, PayloadValidator } from "@a2ui/web_core/v1_0";
-import type { CreateSurfaceMessage } from "@a2ui/web_core/v1_0";
+import {
+  Catalog,
+  ChildListSchema,
+  CreateSurfaceMessageSchema,
+  DynamicStringSchema,
+  PayloadValidator,
+  UpdateComponentsMessageSchema,
+  UpdateDataModelMessageSchema,
+} from "@a2ui/web_core/v1_0";
+import type { CreateSurfaceMessage, UpdateComponentsMessage, UpdateDataModelMessage } from "@a2ui/web_core/v1_0";
 import { z } from "zod";
 import { retirementViewSchema } from "./retirement-accounts";
 import { comparisonFieldSchema, metricValueSchema, stepSchema } from "./domain";
@@ -81,13 +89,25 @@ export const widgetWizard = { name: "PznWidgetWizard", schema: widgetWizardSchem
 export const dynamicCanvas = { name: "PznDynamicCanvas", schema: dynamicCanvasSchema } as const;
 export type { DynamicCanvasProps };
 
+export const blueprintSlot = {
+  name: "PznBlueprintSlot",
+  schema: z.object({
+    slotId: id,
+    label: limitedText,
+    toolRef: z.string().min(1).max(120).optional(),
+    kind: z.enum(["metrics", "chart", "card", "list", "table", "recommendations"]).optional(),
+    detail: limitedText.optional(),
+  }).strict(),
+} as const;
+export type BlueprintSlotProps = z.infer<typeof blueprintSlot.schema>;
+
 export const catalogApis = [
   experienceRoot, contentCard, comparison, stepList, metricSummary, goalProgressCard, portfolioSnapshot, retirementAccounts,
-  fundingPreview, fundingOptions, followUpButton, ruleCreation, savingsChart, savingsMetric, factSummary, capabilityForm, layoutText, customForm, boundWidget, widgetWizard, dynamicCanvas,
+  fundingPreview, fundingOptions, followUpButton, ruleCreation, savingsChart, savingsMetric, factSummary, capabilityForm, layoutText, customForm, boundWidget, widgetWizard, dynamicCanvas, blueprintSlot,
 ] as const;
 type BlockApi = typeof contentCard | typeof comparison | typeof stepList | typeof metricSummary | typeof goalProgressCard
   | typeof retirementAccounts | typeof portfolioSnapshot | typeof fundingPreview | typeof fundingOptions
-  | typeof savingsChart | typeof savingsMetric | typeof factSummary | typeof capabilityForm | typeof layoutText | typeof customForm | typeof boundWidget | typeof widgetWizard | typeof dynamicCanvas;
+  | typeof savingsChart | typeof savingsMetric | typeof factSummary | typeof capabilityForm | typeof layoutText | typeof customForm | typeof boundWidget | typeof widgetWizard | typeof dynamicCanvas | typeof blueprintSlot;
 type ShapeFor<T extends BlockApi> = T extends BlockApi ? { component: T["name"]; props: z.infer<T["schema"]> } : never;
 export type DisplayBlock = ShapeFor<BlockApi> | { component: typeof ruleCreation.name; props: RuleCreationProps };
 export type DisplayAction = { actionId: string; componentId: string; label: string };
@@ -111,6 +131,48 @@ export type DisplayExperience = {
 const payloadValidator = new PayloadValidator(new Catalog(PZN_CATALOG_ID, "1.0", catalogApis), { allowUnknownElements: false });
 const componentEnvelope = z.object({ id, component: z.enum(catalogApis.map((api) => api.name) as [string, ...string[]]) }).passthrough();
 const model = z.object({ intro: z.string().max(6000) }).strict();
+
+export type A2uiPatchMessage = UpdateComponentsMessage | UpdateDataModelMessage;
+
+export type A2uiStreamSurfacePayload = {
+  surfaceId: string;
+  sourceTool?: string;
+  pendingSlots: number;
+  message: CreateSurfaceMessage;
+  experience: DisplayExperience;
+};
+
+export type A2uiStreamPatchPayload = {
+  surfaceId: string;
+  patchIndex: number;
+  sourceTool?: string;
+  pendingSlots: number;
+  messages: A2uiPatchMessage[];
+  experience: DisplayExperience;
+};
+
+export function validatePznPatch(value: unknown, experienceId: string): A2uiPatchMessage {
+  if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SURFACE_BYTES) {
+    throw new Error("Surface patch exceeds limit");
+  }
+  if (value && typeof value === "object" && "updateDataModel" in value) {
+    const parsed = UpdateDataModelMessageSchema.parse(value);
+    if (parsed.updateDataModel.surfaceId !== experienceId) {
+      throw new Error("Patch surfaceId mismatch");
+    }
+    return parsed;
+  }
+  const parsed = UpdateComponentsMessageSchema.parse(value);
+  const { surfaceId, components } = parsed.updateComponents;
+  if (surfaceId !== experienceId || !components.length || components.length > MAX_SURFACE_NODES) {
+    throw new Error("Invalid updateComponents patch envelope");
+  }
+  for (const raw of components) {
+    const node = componentEnvelope.parse(raw);
+    payloadValidator.validateComponent(node);
+  }
+  return parsed;
+}
 
 export function validatePznSurface(value: unknown, experienceId: string): CreateSurfaceMessage {
   if (new TextEncoder().encode(JSON.stringify(value)).length > MAX_SURFACE_BYTES) throw new Error("Surface payload exceeds limit");

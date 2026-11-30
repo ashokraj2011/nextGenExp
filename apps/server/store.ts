@@ -5,7 +5,7 @@ import { digestJson } from "@sfield/core";
 import { inheritedFlows, resolveTurnFlows, type FlowCatalogSetup, type FlowOverrides, type FlowScope, type TurnFlowCatalog } from "../../packages/contracts/routing-flows";
 import type { RuleWorkflowMatch } from "../../packages/contracts/customer-workflows";
 import type { DomainPackId } from "../../packages/contracts/domain-packs";
-import type { DisplayBlock } from "../../packages/contracts/surface";
+import type { DisplayBlock, DisplayExperience } from "../../packages/contracts/surface";
 import { normalizedIntentPhrase, layoutTargetDomain, maxLayouts, targetKey, type LibraryDesign, type AppliedUiLayout, type UiLayoutChange, type UiLayoutRecord, type UiPublication, type UiTarget } from "../../packages/contracts/ui-layout";
 import { applyPublishedUi } from "../../packages/experience/ui-layout";
 import { resolveMultiDomainBindings } from "../../packages/customer-profiles/bindings";
@@ -31,7 +31,7 @@ import type { PortfolioSnapshot } from "../../packages/contracts/portfolio";
 import type { RoutingIntentId } from "../../packages/contracts/routing-intents";
 import { defaultToolSetup, type MockCcreCondition, type MockCcreEvaluation, type ToolSetup, type TreatmentSource } from "../../packages/contracts/tool-setup";
 import type { CompiledExperience, IssuedAction } from "../../packages/experience/compile";
-import { buildSurface, compileExperience, makeId } from "../../packages/experience/compile";
+import { buildSurface, compileExperience, diffSurfaceToA2uiPatches, makeId } from "../../packages/experience/compile";
 import type { ContextScoresRequest, Rejection } from "../../packages/ts-adapter";
 import { defaultWorkspacePins, overviewFundingOrigin, pendingActionsFundingOrigin, workspaceFundingContext, workspacePinsSchema,
   type WorkspaceActionLog, type WorkspacePendingAction, type WorkspacePin } from "../../packages/contracts/workspace";
@@ -103,6 +103,7 @@ export type InteractiveCompletion = {
 export type StoredWatch = WatchSource & { id: string; conversationId: string; principalId: string; personaId: string; value: string; state: "watching" | "reached"; updatedAt: number };
 export type TurnRecord = {
   public: TurnView;
+  streamedSurface?: DisplayExperience;
   historyStatus?: TurnStatus;
   requestSessionId?: string;
   agentLaunch?: AgentLaunch;
@@ -1094,17 +1095,119 @@ export class Store {
     if (record) this.events.emit(id);
   }
 
+  publishSurfaceStep(
+    id: string,
+    compiled: CompiledExperience,
+    meta: { sourceTool?: string; pendingSlots?: number; emitLegacyPreview?: boolean },
+    now: number,
+  ) {
+    const published = this.db.tx(() => {
+      const turn = this.turn(id);
+      if (turn?.public.status !== "working") return false;
+      const next = this.personalize(turn, compiled).display;
+      const pendingSlots = meta.pendingSlots ?? next.blocks.filter((b) => b.component === "PznBlueprintSlot").length;
+      const previous = turn.streamedSurface ?? turn.public.previewExperience;
+
+      if (!previous || previous.experienceId !== next.experienceId) {
+        turn.streamedSurface = next;
+        turn.public.previewExperience = next;
+        turn.public.a2uiStream = {
+          surfaceId: next.experienceId,
+          patchCount: 1,
+          activeSlots: pendingSlots,
+          ...(meta.sourceTool ? { lastSourceTool: meta.sourceTool } : {}),
+        };
+        this.saveTurn(turn);
+        this.addEvent(turn, "a2ui.surface", {
+          surfaceId: next.experienceId,
+          ...(meta.sourceTool ? { sourceTool: meta.sourceTool } : {}),
+          pendingSlots,
+          message: next.messages[0],
+          experience: next,
+        });
+        if (meta.emitLegacyPreview !== false) {
+          this.addEvent(turn, "experience.preview", { experience: next });
+        }
+        return true;
+      }
+
+      const patches = diffSurfaceToA2uiPatches(previous.messages[0], next.messages[0]);
+      if (patches.length === 0) return false;
+      const patchCount = (turn.public.a2uiStream?.patchCount ?? 1) + 1;
+      turn.streamedSurface = next;
+      turn.public.previewExperience = next;
+      turn.public.a2uiStream = {
+        surfaceId: next.experienceId,
+        patchCount,
+        activeSlots: pendingSlots,
+        ...(meta.sourceTool ? { lastSourceTool: meta.sourceTool } : {}),
+      };
+      this.saveTurn(turn);
+      this.addEvent(turn, "a2ui.patch", {
+        surfaceId: next.experienceId,
+        patchIndex: patchCount,
+        ...(meta.sourceTool ? { sourceTool: meta.sourceTool } : {}),
+        pendingSlots,
+        messages: patches,
+        experience: next,
+      });
+      return true;
+    });
+    if (published) this.events.emit(id);
+    return published;
+  }
+
   publishPortfolio(id: string, snapshot: PortfolioSnapshot, now: number) {
     const published = this.db.tx(() => {
       const turn = this.turn(id);
       if (turn?.public.status !== "working" || !turn.route || turn.public.previewExperience) return false;
       const preview = compileExperience({ status: "ready", outcome: "ready", introKey: "summary", question: null,
         partial: false, portfolio: snapshot, expiresAt: turn.route.expiresAt });
+      const personalizedPreview = this.personalize(turn, preview).display;
+      const streamedWithSlot = buildSurface(
+        {
+          status: personalizedPreview.status,
+          outcome: personalizedPreview.outcome,
+          intro: personalizedPreview.intro,
+          question: personalizedPreview.question,
+          partial: personalizedPreview.partial,
+          expiresAt: personalizedPreview.expiresAt,
+        },
+        [
+          ...personalizedPreview.blocks,
+          {
+            component: "PznBlueprintSlot",
+            props: {
+              slotId: "slot_eligibility",
+              label: "Evaluating personalized recommendations",
+              toolRef: "recommendation.evaluate.read@1.0.0",
+              kind: "recommendations",
+              detail: "Checking Treatment Selector eligibility & account signals…",
+            },
+          },
+        ],
+        [],
+        personalizedPreview,
+      ).display;
       turn.portfolioSnapshot = snapshot;
-      turn.public.previewExperience = this.personalize(turn, preview).display;
+      turn.streamedSurface = streamedWithSlot;
+      turn.public.previewExperience = personalizedPreview;
+      turn.public.a2uiStream = {
+        surfaceId: personalizedPreview.experienceId,
+        patchCount: 1,
+        activeSlots: 1,
+        lastSourceTool: "portfolio.snapshot.read@1.0.0",
+      };
       turn.trace.markers.portfolioResolved = now;
       turn.trace.markers.portfolioPublished = now;
       this.saveTurn(turn);
+      this.addEvent(turn, "a2ui.surface", {
+        surfaceId: streamedWithSlot.experienceId,
+        sourceTool: "portfolio.snapshot.read@1.0.0",
+        pendingSlots: 1,
+        message: streamedWithSlot.messages[0],
+        experience: streamedWithSlot,
+      });
       this.addEvent(turn, "experience.preview", { experience: turn.public.previewExperience });
       return true;
     });
@@ -1230,6 +1333,30 @@ export class Store {
           outcome.precompiledToolBlocks,
         );
         const { display, issued } = this.personalize(turn, laidOut);
+        const streamedPrev = turn.streamedSurface ?? turn.public.previewExperience;
+        if (streamedPrev && streamedPrev.experienceId === display.experienceId) {
+          const finalPatches = diffSurfaceToA2uiPatches(streamedPrev.messages[0], display.messages[0]);
+          if (finalPatches.length > 0) {
+            const patchCount = (turn.public.a2uiStream?.patchCount ?? 1) + 1;
+            turn.public.a2uiStream = {
+              surfaceId: display.experienceId,
+              patchCount,
+              activeSlots: 0,
+              lastSourceTool: "experience.composer@1.0.0",
+            };
+            this.addEvent(turn, "a2ui.patch", {
+              surfaceId: display.experienceId,
+              patchIndex: patchCount,
+              sourceTool: "experience.composer@1.0.0",
+              pendingSlots: 0,
+              messages: finalPatches,
+              experience: display,
+            });
+          } else if (turn.public.a2uiStream) {
+            turn.public.a2uiStream = { ...turn.public.a2uiStream, activeSlots: 0 };
+          }
+        }
+        delete turn.streamedSurface;
         delete turn.public.previewExperience;
         if (turn.agentLaunch && "capability" in turn.agentLaunch) delete turn.agentLaunch.values;
         turn.public.experience = display;
