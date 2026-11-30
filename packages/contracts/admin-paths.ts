@@ -13,6 +13,7 @@ export const adminPaths = {
   logs: "/admin/logs",
   inspector: "/admin/inspector",
   embed: "/admin/embed",
+  architecture: "/admin/architecture",
   help: "/admin/help",
   chat: "/admin/chat",
   gateway: "/admin/gateway",

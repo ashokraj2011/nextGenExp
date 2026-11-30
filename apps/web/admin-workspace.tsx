@@ -20,6 +20,7 @@ const PolicyStudio = lazy(() => import("./policy-studio").then(({ PolicyStudio }
 const Customer360 = lazy(() => import("./customer-360-admin").then(({ Customer360Admin }) => ({ default: Customer360Admin })));
 const Builder = lazy(() => import("./ui-builder").then(({ UiBuilder }) => ({ default: UiBuilder })));
 const EmbedStudio = lazy(() => import("./embed-studio").then(({ EmbedStudio }) => ({ default: EmbedStudio })));
+const CoreArchitecture = lazy(() => import("./core-architecture").then(({ CoreArchitecture }) => ({ default: CoreArchitecture })));
 const Help = lazy(() => import("./help").then(({ Help }) => ({ default: Help })));
 const DeveloperDocs = lazy(() => import("./developer-docs").then(({ DeveloperDocs }) => ({ default: DeveloperDocs })));
 const GatewayAdmin = lazy(() => import("./gateway-admin").then(({ GatewayAdmin }) => ({ default: GatewayAdmin })));
@@ -117,6 +118,7 @@ export function AdminWorkspace() {
           {path === adminPaths.intents && <PolicyStudio initialTab="intents" />}
           {path === adminPaths.builder && <Builder />}
           {path === adminPaths.embed && <EmbedStudio />}
+          {path === adminPaths.architecture && <CoreArchitecture />}
           {path === adminPaths.help && (guide ? <DeveloperDocs topic={guide} /> : <Help />)}
           {path === adminPaths.gateway && <GatewayAdmin />}
           {(path === adminPaths.logs || path === adminPaths.inspector) && <Diagnostics view={path === adminPaths.logs ? "logs" : "inspector"} selectThread={setThread} />}

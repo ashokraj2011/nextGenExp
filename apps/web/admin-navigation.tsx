@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import {
   Activity, AtSign, Blocks, BookOpenText, Briefcase, ChevronDown, Code2, Cpu, Database, FileText, GitBranch,
-  GitMerge, HardDrive, Landmark, MessageSquare, PanelsTopLeft, Plug, Search, Settings2, Shield,
+  GitMerge, HardDrive, Landmark, Layers, MessageSquare, PanelsTopLeft, Plug, Search, Settings2, Shield,
   TerminalSquare, UsersRound, X,
 } from "lucide-react";
 import { adminPaths, approvalChatHref } from "../../packages/contracts/admin-paths";
@@ -63,6 +63,7 @@ const adminSections: readonly NavSection[] = [
     title: "Platform & Security",
     defaultOpen: true,
     items: [
+      { label: "Core Architecture", path: adminPaths.architecture, Icon: Layers, keywords: "sfield sphoton smass tools leadership architect executive blueprint stack" },
       { label: "System Config", path: adminPaths.system, Icon: HardDrive, keywords: "copilot chat revisions rollback bundle" },
       { label: "Identity & Vault", path: adminPaths.identity, Icon: Shield, keywords: "sso ciam rbac secrets oauth" },
       { label: "Model gateway", path: adminPaths.gateway, Icon: Cpu, keywords: "llm openai copilot provider" },
@@ -89,7 +90,7 @@ const workspaceDestinations: readonly { label: string; shortLabel: string; path:
 ];
 
 const docDestinations: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
-  { label: "Architecture", shortLabel: "Architecture", path: adminPaths.help, Icon: BookOpenText },
+  { label: "Core Architecture", shortLabel: "Architecture", path: adminPaths.architecture, Icon: BookOpenText },
   { label: "Developer docs", shortLabel: "Docs", path: developerGuideHref(), Icon: Code2 },
 ];
 
