@@ -42,11 +42,23 @@ type PlotPoint = {
   t: number; // normalized [0..1]
 };
 
-/** Builds a smooth monotone-ish SVG path through the given points (prevents overshoot). */
-function buildSmoothPath(pts: Array<{ x: number; y: number }>): string {
-  if (pts.length === 0) return "";
-  if (pts.length === 1) return `M ${pts[0]!.x.toFixed(2)} ${pts[0]!.y.toFixed(2)}`;
+type CubicSegment = {
+  x1: number;
+  y1: number;
+  cp1x: number;
+  cp1y: number;
+  cp2x: number;
+  cp2y: number;
+  x2: number;
+  y2: number;
+};
+
+/** Precomputes monotone-clamped cubic Bezier segments once so the curve NEVER wiggles during playback. */
+function buildSmoothSegments(pts: Array<{ x: number; y: number }>): { path: string; segments: CubicSegment[] } {
+  if (pts.length === 0) return { path: "", segments: [] };
+  if (pts.length === 1) return { path: `M ${pts[0]!.x.toFixed(2)} ${pts[0]!.y.toFixed(2)}`, segments: [] };
   let d = `M ${pts[0]!.x.toFixed(2)} ${pts[0]!.y.toFixed(2)}`;
+  const segments: CubicSegment[] = [];
   for (let i = 0; i < pts.length - 1; i++) {
     const p0 = pts[Math.max(0, i - 1)]!;
     const p1 = pts[i]!;
@@ -56,14 +68,34 @@ function buildSmoothPath(pts: Array<{ x: number; y: number }>): string {
     const cp1y = p1.y + (p2.y - p0.y) / 6;
     const cp2x = p2.x - (p3.x - p1.x) / 6;
     const cp2y = p2.y - (p3.y - p1.y) / 6;
-    // Clamp control point Y inside [min(p1.y, p2.y), max(p1.y, p2.y)] so curve stays monotone & truthful
     const minY = Math.min(p1.y, p2.y);
     const maxY = Math.max(p1.y, p2.y);
     const c1y = Math.max(minY, Math.min(maxY, cp1y));
     const c2y = Math.max(minY, Math.min(maxY, cp2y));
+    segments.push({ x1: p1.x, y1: p1.y, cp1x, cp1y: c1y, cp2x, cp2y: c2y, x2: p2.x, y2: p2.y });
     d += ` C ${cp1x.toFixed(2)} ${c1y.toFixed(2)}, ${cp2x.toFixed(2)} ${c2y.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
   }
-  return d;
+  return { path: d, segments };
+}
+
+/** Evaluates Y on a precomputed cubic Bezier segment at a given X via fast binary search on u in [0..1]. */
+function sampleSegmentYAtX(seg: CubicSegment, targetX: number): number {
+  const evalX = (u: number) => {
+    const m = 1 - u;
+    return m * m * m * seg.x1 + 3 * m * m * u * seg.cp1x + 3 * m * u * u * seg.cp2x + u * u * u * seg.x2;
+  };
+  const evalY = (u: number) => {
+    const m = 1 - u;
+    return m * m * m * seg.y1 + 3 * m * m * u * seg.cp1y + 3 * m * u * u * seg.cp2y + u * u * u * seg.y2;
+  };
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) * 0.5;
+    if (evalX(mid) < targetX) lo = mid;
+    else hi = mid;
+  }
+  return evalY((lo + hi) * 0.5);
 }
 
 export function PortfolioHistory({
@@ -96,7 +128,6 @@ export function PortfolioHistory({
     return selected.length < 2 ? history : selected;
   }, [history, overview, range]);
 
-  // Reset & replay gently when switching range
   const selectRange = (nextRange: Range) => {
     setRange(nextRange);
     if (!reduced) {
@@ -110,7 +141,6 @@ export function PortfolioHistory({
     }
   };
 
-  // 60fps smooth playback loop
   useEffect(() => {
     if (!playing || points.length < 2) return;
     lastTsRef.current = null;
@@ -149,13 +179,6 @@ export function PortfolioHistory({
     setPlaying(true);
   }, [playing]);
 
-  const handleReplay = useCallback(() => {
-    progressRef.current = 0;
-    setProgress(0);
-    lastTsRef.current = null;
-    setPlaying(true);
-  }, []);
-
   const handleScrub = useCallback((value: number) => {
     setPlaying(false);
     const next = Math.max(0, Math.min(1, value / 1000));
@@ -163,7 +186,6 @@ export function PortfolioHistory({
     setProgress(next);
   }, []);
 
-  // SVG layout coordinates (crisp viewBox, scales seamlessly to any card width)
   const vbWidth = overview ? 460 : 620;
   const vbHeight = overview ? 138 : 210;
   const padLeft = overview ? 12 : 56;
@@ -201,24 +223,26 @@ export function PortfolioHistory({
       };
     });
 
-    const fullPath = buildSmoothPath(plot);
+    const { path: fullPath, segments } = buildSmoothSegments(plot);
+    const baselineY = vbHeight - padBottom;
+    const fullAreaPath = `${fullPath} L ${plot[plot.length - 1]!.x.toFixed(2)} ${baselineY.toFixed(2)} L ${plot[0]!.x.toFixed(2)} ${baselineY.toFixed(2)} Z`;
+
     const ticks = [lower, (lower + upper) / 2, upper].map((v) => ({
       value: v,
       y: yForCents(v),
       label: compactAmount.format(v / 100),
     }));
 
-    return { plot, fullPath, ticks, firstTime, lastTime, timeSpan, lower, upper, yForCents, xForTime };
+    return { plot, fullPath, fullAreaPath, segments, ticks, firstTime, lastTime, timeSpan, lower, upper, baselineY, yForCents, xForTime };
   }, [points, vbWidth, vbHeight, padLeft, padRight, padTop, padBottom]);
 
-  // Compute exact interpolated leading state at current `progress`
+  // Leading edge rides directly on the precomputed curve (zero spline recalculation, zero flutter)
   const frame = useMemo(() => {
     if (!geometry) return null;
-    const { plot, firstTime, timeSpan, xForTime, yForCents } = geometry;
+    const { plot, segments, firstTime, timeSpan, xForTime, baselineY } = geometry;
     const clamped = Math.max(0, Math.min(1, progress));
     const currentTime = firstTime + clamped * timeSpan;
 
-    // Find segment containing currentTime
     let segIdx = 0;
     for (let i = 0; i < plot.length - 1; i++) {
       if (currentTime >= plot[i]!.time) segIdx = i;
@@ -227,25 +251,12 @@ export function PortfolioHistory({
     const b = plot[Math.min(plot.length - 1, segIdx + 1)]!;
     const segSpan = Math.max(1, b.time - a.time);
     const localT = Math.max(0, Math.min(1, (currentTime - a.time) / segSpan));
-    const currentCents = Math.round(a.totalCents + (b.totalCents - a.totalCents) * localT);
+    const rawCents = a.totalCents + (b.totalCents - a.totalCents) * localT;
+    const allWholeDollars = plot.every((p) => p.totalCents % 100 === 0);
+    const currentCents = allWholeDollars ? Math.round(rawCents / 100) * 100 : Math.round(rawCents);
     const currentX = xForTime(currentTime);
-    const currentY = yForCents(currentCents);
-
-    const activePoints: Array<{ x: number; y: number }> = [];
-    for (const pt of plot) {
-      if (pt.time <= currentTime) activePoints.push({ x: pt.x, y: pt.y });
-    }
-    const lastActive = activePoints[activePoints.length - 1];
-    if (!lastActive || Math.abs(lastActive.x - currentX) > 0.4) {
-      activePoints.push({ x: currentX, y: currentY });
-    }
-
-    const linePath = buildSmoothPath(activePoints);
-    const baselineY = vbHeight - padBottom;
-    const areaPath =
-      activePoints.length >= 2
-        ? `${linePath} L ${currentX.toFixed(2)} ${baselineY.toFixed(2)} L ${activePoints[0]!.x.toFixed(2)} ${baselineY.toFixed(2)} Z`
-        : "";
+    const seg = segments[segIdx];
+    const currentY = seg ? sampleSegmentYAtX(seg, currentX) : a.y;
 
     const startCents = plot[0]!.totalCents;
     const deltaCents = currentCents - startCents;
@@ -258,13 +269,11 @@ export function PortfolioHistory({
       currentCents,
       currentX,
       currentY,
-      linePath,
-      areaPath,
       deltaCents,
       deltaPct,
       baselineY,
     };
-  }, [geometry, progress, vbHeight, padBottom]);
+  }, [geometry, progress]);
 
   const start = points[0];
   const end = points.at(-1);
@@ -282,16 +291,6 @@ export function PortfolioHistory({
       <header className="workspace-card-heading portfolio-growth-head">
         <div className="portfolio-growth-title-group">
           {overview || embedded ? <h4>{title ?? "Portfolio growth over time"}</h4> : <h3>{title ?? "Portfolio growth over time"}</h3>}
-          {frame && (
-            <span className={"growth-delta-pill " + (isPositive ? "is-up" : "is-down")}>
-              {isPositive ? <TrendingUp size={12} aria-hidden="true" /> : <TrendingDown size={12} aria-hidden="true" />}
-              <span>
-                {isPositive ? "+" : "-"}
-                {formatPortfolioAmount(Math.abs(frame.deltaCents))} ({isPositive ? "+" : ""}
-                {frame.deltaPct.toFixed(1)}%)
-              </span>
-            </span>
-          )}
         </div>
         <div className="portfolio-growth-head-actions">
           {!overview && !embedded && history.length >= 2 && (
@@ -336,6 +335,14 @@ export function PortfolioHistory({
           <div className="growth-ticker-bar" aria-live="off">
             <div className="growth-ticker-value">
               <strong className="growth-live-amount">{formatPortfolioAmount(frame.currentCents)}</strong>
+              <span className={"growth-delta-pill " + (isPositive ? "is-up" : "is-down")}>
+                {isPositive ? <TrendingUp size={11} aria-hidden="true" /> : <TrendingDown size={11} aria-hidden="true" />}
+                <span>
+                  {isPositive ? "+" : "-"}
+                  {formatPortfolioAmount(Math.abs(frame.deltaCents))} ({isPositive ? "+" : ""}
+                  {frame.deltaPct.toFixed(1)}%)
+                </span>
+              </span>
               <span className="growth-live-date">{fullDate.format(frame.currentDateObj)}</span>
             </div>
             <div className="growth-speed-wrap">
@@ -347,15 +354,13 @@ export function PortfolioHistory({
               >
                 {speed}×
               </button>
-              {!finished && !playing && (
-                <button type="button" className="growth-speed-btn" title="Restart from beginning" onClick={handleReplay}>
-                  <RotateCcw size={11} aria-hidden="true" />
-                </button>
-              )}
             </div>
           </div>
 
-          <div className="growth-svg-wrap">
+          <div
+            className="growth-svg-wrap"
+            style={{ aspectRatio: `${vbWidth} / ${vbHeight}` }}
+          >
             <svg
               className="growth-svg"
               viewBox={`0 0 ${vbWidth} ${vbHeight}`}
@@ -367,6 +372,9 @@ export function PortfolioHistory({
                   <stop offset="0%" stopColor="var(--teal-dark, #1e6f1d)" stopOpacity="0.24" />
                   <stop offset="100%" stopColor="var(--teal-dark, #1e6f1d)" stopOpacity="0.01" />
                 </linearGradient>
+                <clipPath id={`growth-clip-${gradId}`}>
+                  <rect x={0} y={0} width={Math.max(0, frame.currentX)} height={vbHeight} />
+                </clipPath>
               </defs>
 
               {/* Horizontal reference gridlines */}
@@ -390,8 +398,11 @@ export function PortfolioHistory({
               {/* Subtle ghost full-trajectory preview track */}
               <path d={geometry.fullPath} className="growth-ghost-path" />
 
-              {/* Animated growing gradient fill */}
-              {frame.areaPath && <path d={frame.areaPath} fill={`url(#growth-area-${gradId})`} />}
+              {/* Stationary precomputed curve & gradient clipped smoothly at currentX */}
+              <g clipPath={`url(#growth-clip-${gradId})`}>
+                <path d={geometry.fullAreaPath} fill={`url(#growth-area-${gradId})`} />
+                <path d={geometry.fullPath} className="growth-active-path" />
+              </g>
 
               {/* Vertical guide hairline at the live leading edge */}
               <line
@@ -402,9 +413,6 @@ export function PortfolioHistory({
                 className="growth-cursor-line"
               />
 
-              {/* Animated growing main curve */}
-              {frame.linePath && <path d={frame.linePath} className="growth-active-path" />}
-
               {/* Milestone dots revealed as the timeline passes them */}
               {geometry.plot.map((pt, idx) => {
                 const reached = frame.currentTime >= pt.time - 1000;
@@ -412,16 +420,14 @@ export function PortfolioHistory({
                 const showLabel = !overview ? (isFirstOrLast || idx % 2 === 0) : isFirstOrLast;
                 return (
                   <g key={pt.date}>
-                    {reached && (
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={overview ? 2.8 : 3.4}
-                        className="growth-milestone-dot"
-                      >
-                        <title>{`${shortDate.format(dateFor(pt.date))}: ${formatPortfolioAmount(pt.totalCents)}`}</title>
-                      </circle>
-                    )}
+                    <circle
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={overview ? 2.8 : 3.4}
+                      className={"growth-milestone-dot" + (reached ? " is-reached" : "")}
+                    >
+                      <title>{`${shortDate.format(dateFor(pt.date))}: ${formatPortfolioAmount(pt.totalCents)}`}</title>
+                    </circle>
                     {showLabel && (
                       <text
                         x={pt.x}
@@ -436,15 +442,13 @@ export function PortfolioHistory({
                 );
               })}
 
-              {/* Glowing leading beacon dot */}
-              {playing && (
-                <circle
-                  cx={frame.currentX}
-                  cy={frame.currentY}
-                  r="9"
-                  className="growth-beacon-halo"
-                />
-              )}
+              {/* GPU-composited leading beacon dot */}
+              <circle
+                cx={frame.currentX}
+                cy={frame.currentY}
+                r="7.5"
+                className={"growth-beacon-halo" + (playing ? " is-playing" : "")}
+              />
               <circle
                 cx={frame.currentX}
                 cy={frame.currentY}

@@ -174,7 +174,7 @@
   box-shadow: 0 3px 12px -7px rgb(22 47 30 / 18%);
 }
 .workspace-home .account-summary { display: grid; gap: clamp(14px, 3.6vw, 38px); border-inline-start: 4px solid var(--teal); }
-.workspace-home .account-summary.has-history { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: center; }
+.workspace-home .account-summary.has-history { grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); align-items: start; }
 .account-summary-values { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .account-summary-total { display: grid; gap: 2px; }
 .account-summary-total > span, .account-summary-values dt { color: var(--muted); font-size: .8rem; }

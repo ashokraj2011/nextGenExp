@@ -1,33 +1,53 @@
+.portfolio-growth-card {
+  min-width: 0;
+}
+
 .portfolio-growth-head {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-height: 30px;
 }
 
 .portfolio-growth-title-group {
   display: inline-flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+}
+
+.portfolio-growth-title-group h3,
+.portfolio-growth-title-group h4 {
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .portfolio-growth-head-actions {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  flex-shrink: 0;
 }
 
 .growth-delta-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  padding: 2px 8px;
+  min-width: 144px;
+  height: 22px;
+  padding: 0 8px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: 0.71rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .growth-delta-pill.is-up {
@@ -49,20 +69,25 @@
 .growth-play-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 5px 11px;
+  min-width: 82px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--teal-border, rgba(22, 163, 74, 0.3));
   background: var(--teal-pale, rgba(22, 163, 74, 0.1));
   color: var(--teal-dark, #15803d);
   font-size: 0.74rem;
   font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
-  transition: transform 120ms ease, background-color 140ms ease, border-color 140ms ease;
+  box-sizing: border-box;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 
 .growth-play-btn:hover {
-  transform: translateY(-1px);
   border-color: var(--teal-dark, #15803d);
 }
 
@@ -74,25 +99,33 @@
 
 .growth-ticker-bar {
   display: flex;
-  align-items: baseline;
+  flex-wrap: nowrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   margin-top: 6px;
+  min-height: 28px;
 }
 
 .growth-ticker-value {
   display: inline-flex;
-  align-items: baseline;
+  flex-wrap: nowrap;
+  align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .growth-live-amount {
-  font-size: 1.22rem;
+  display: inline-block;
+  min-width: 7.4ch;
+  font-size: 1.18rem;
   font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--ink);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .overview-trend .growth-live-amount {
@@ -100,23 +133,29 @@
 }
 
 .growth-live-date {
-  font-size: 0.76rem;
+  display: inline-block;
+  min-width: 11ch;
+  font-size: 0.75rem;
   font-weight: 500;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .growth-speed-wrap {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  flex-shrink: 0;
 }
 
 .growth-speed-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
+  min-width: 30px;
   height: 22px;
   padding: 0 6px;
   border-radius: 6px;
@@ -136,13 +175,14 @@
 
 .growth-svg-wrap {
   width: 100%;
-  margin-top: 4px;
+  margin-top: 6px;
+  contain: layout style;
 }
 
 .growth-svg {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   overflow: visible;
 }
 
@@ -186,6 +226,12 @@
   fill: var(--card-surface, #ffffff);
   stroke: var(--teal-dark, #1e6f1d);
   stroke-width: 2;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.growth-milestone-dot.is-reached {
+  opacity: 1;
 }
 
 .growth-beacon-dot {
@@ -196,13 +242,20 @@
 
 .growth-beacon-halo {
   fill: var(--teal-dark, #1e6f1d);
+  fill-opacity: 0;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.growth-beacon-halo.is-playing {
   fill-opacity: 0.22;
   animation: growth-beacon-pulse 1.1s ease-out infinite;
 }
 
 @keyframes growth-beacon-pulse {
-  0% { r: 5; fill-opacity: 0.34; }
-  100% { r: 12; fill-opacity: 0; }
+  0% { transform: scale(0.75); fill-opacity: 0.34; }
+  100% { transform: scale(1.6); fill-opacity: 0; }
 }
 
 .growth-scrubber-row {
@@ -235,7 +288,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .growth-beacon-halo {
+  .growth-beacon-halo.is-playing {
     animation: none;
   }
 }
