@@ -30,23 +30,6 @@ function defaultConnectors(nowIso: string): ExternalConnector[] {
       updatedAt: nowIso,
     },
     {
-      id: "pega_cdh_nba",
-      name: "Pega CDH · Next-Best-Action REST",
-      kind: "rest_recommendation",
-      url: "https://cdh.example.invalid/prweb/api/PegaMKTContainer/V3/Container",
-      method: "POST",
-      domains: ["wealth", "general"],
-      enabled: false,
-      timeoutMs: 3000,
-      authHeaderName: "Authorization",
-      effect: "read",
-      requiresApproval: false,
-      dualControl: false,
-      sandboxMode: false,
-      description: "External enterprise decisioning container adapter. Enable and point to your Pega CDH / Adobe Offer Decisioning endpoint to plug directly into cep.recommendations.arbitrate@1.0.0.",
-      updatedAt: nowIso,
-    },
-    {
       id: "servicenow_mcp",
       name: "ServiceNow / PagerDuty MCP Bridge",
       kind: "mcp_bridge",
@@ -101,14 +84,19 @@ export class ConnectorStore {
             .map((item) => externalConnectorSchema.safeParse(item))
             .filter((res): res is { success: true; data: ExternalConnector } => res.success)
             .map((res) => res.data);
-          if (parsed.length > 0) {
-            if (!parsed.some((c) => c.kind === "rest_action")) {
+          const cleaned = parsed.filter(
+            (c) => !(c.id === "pega_cdh_nba" && c.url.includes("cdh.example.invalid")),
+          );
+          if (cleaned.length > 0) {
+            let next = cleaned;
+            let dirty = cleaned.length !== parsed.length;
+            if (!next.some((c) => c.kind === "rest_action")) {
               const sandboxDefault = defaultConnectors(nowIso)[0];
-              const migrated = [sandboxDefault, ...parsed];
-              this.save(migrated);
-              return migrated;
+              next = [sandboxDefault, ...next];
+              dirty = true;
             }
-            return parsed;
+            if (dirty) this.save(next);
+            return next;
           }
         }
       } catch { /* fall through */ }

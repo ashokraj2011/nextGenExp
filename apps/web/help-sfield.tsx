@@ -451,7 +451,7 @@ export function SfieldHelp({ selectContract }: { selectContract: (id: string) =>
           <div>
             <h4>Pluggable RecommendationProvider adapters</h4>
             <code>RecommendationProvider.evaluate(ctx, signal)</code>
-            <p>Fans out in parallel to <strong>Treatment Selector (TS + CCRE)</strong>, <strong>Customer 360 NBA</strong>, <strong>IT Ops Runbooks</strong>, <strong>Sales Deal Desk</strong>, or external engines (Pega CDH, ML Ranker) — honoring <code>excludePromotions</code> during customer hardship.</p>
+            <p>Fans out in parallel to <strong>Treatment Selector (TS + CCRE)</strong>, <strong>Customer 360 NBA</strong>, <strong>IT Ops Runbooks</strong>, <strong>Sales Deal Desk</strong>, or external engines (REST Decisioning, ML Ranker) — honoring <code>excludePromotions</code> during customer hardship.</p>
           </div>
         </div>
         <div className="help-provider-path" aria-label="Empathy & Life-Event Assessment example" style={{ marginTop: "12px" }}>
