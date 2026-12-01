@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import {
   ArrowDown, ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, Database, FormInput,
-  GripVertical, LayoutGrid, LayoutTemplate, List, Plus, SlidersHorizontal, Sparkles, Trash2, Type, X,
+  GripVertical, Image as ImageIcon, LayoutGrid, LayoutTemplate, List, Plus, SlidersHorizontal, Sparkles, Trash2, Type, X,
 } from "lucide-react";
 import { dataDictionary, type DataBindingKey } from "../../packages/smass/bindings";
 import type { SphotonBindingCatalog } from "../../packages/sphoton/contracts";
@@ -26,6 +26,7 @@ import { getDomainPack, type DomainPackId } from "../../packages/contracts/domai
 import { WidgetStudio } from "./widget-studio";
 import { ExperienceComposerStudio } from "./experience-composer-studio";
 import { SurfaceBinderLab } from "./surface-binder-lab";
+import { SphotonDesignImport } from "./sphoton-design-import";
 import "./ui-builder.css";
 
 const blank = (): UiDesign => ({
@@ -862,7 +863,7 @@ function UiWorkspace({ initial, customers }: {
       ? id === publication.id
       : draft.targets.some((target) => targetKey(target) === contentKey)))
     : scopedDomain ? initial.layouts.find(({ domainId }) => domainId === scopedDomain) : initial.layouts[0];
-  const [view, setView] = useState<"editor" | "widgets" | "designs" | "surfaces" | "composer">(() => {
+  const [view, setView] = useState<"editor" | "import" | "widgets" | "designs" | "surfaces" | "composer">(() => {
     const param = params.get("view");
     if (param === "surfaces") return "surfaces";
     if (!initial.domains.length || param === "library" || (publication && !initialRecord)) return "designs";
@@ -1223,6 +1224,18 @@ function UiWorkspace({ initial, customers }: {
                 Editor
               </button>
             )}
+            {initial.domains.length > 0 && (
+              <button
+                type="button"
+                aria-pressed={view === "import"}
+                className={"ui-studio-view-tab" + (view === "import" ? " is-active" : "")}
+                title="Import designs from Figma MCP or uploaded/pasted screenshots"
+                onClick={() => setView("import")}
+              >
+                <ImageIcon size={13} aria-hidden="true" />
+                Figma &amp; Screenshot
+              </button>
+            )}
             <button
               type="button"
               aria-pressed={view === "composer"}
@@ -1329,6 +1342,24 @@ function UiWorkspace({ initial, customers }: {
             select("new"); setShowDetails(true); setView("editor");
             setNotice(item.design.experience ? "Choose the domain and review your copy’s action phrases before publishing." : "Choose the domain and where your copy appears in chat.");
           }} />
+      ) : view === "import" ? (
+        <SphotonDesignImport
+          domainId={domainId}
+          onDomainChange={(nextDomain) => {
+            if (initial.domains.includes(nextDomain)) {
+              setNewDomain(nextDomain);
+              select("new");
+            }
+          }}
+          onApplyDesign={(importedDesign, importNotice, targetDomain) => {
+            if (initial.domains.includes(targetDomain)) setNewDomain(targetDomain);
+            setEdits((prev) => ({ ...prev, new: importedDesign }));
+            select("new");
+            setShowDetails(true);
+            setView("editor");
+            setNotice(importNotice);
+          }}
+        />
       ) : view === "widgets" ? (
         <WidgetStudio key={domainId} domainId={domainId} widgets={widgets} onWidgetsChange={setWidgets} onInsertIntoLayout={insertWidgetIntoLayout} />
       ) : view === "surfaces" ? (

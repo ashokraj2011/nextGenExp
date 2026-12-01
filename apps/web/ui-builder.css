@@ -89,11 +89,11 @@
   font-size: .86rem;
   width: 100%;
   line-height: 1.47;
-  border: 1px solid #bfcdbf;
+  border: 1px solid var(--builder-border);
   border-radius: 8px;
   padding: 9px 10px;
   color: var(--builder-ink);
-  background: #fff;
+  background: var(--builder-surface);
 }
 .ui-builder textarea { resize: vertical; }
 .ui-builder :focus-visible { outline-color: #327e45; }

@@ -103,6 +103,7 @@ import { serverTenantId } from "../tenant";
 import { addCcreRule, previewTreatmentSelector, toolSetupTag, toolSetupView, validateToolSetup } from "../tool-setup";
 import type { TradeStore } from "../trade-store";
 import { generateBoundUiLayoutWithLlm } from "../ui-layout-generator";
+import { figmaMcpProbeSchema, importDesignToSphoton, probeFigmaMcpServer, sphotonDesignImportSchema } from "../figma-mcp-import";
 import { previewUiLayout, recordViewOptions, uiTargetOptions, validateUiDesign } from "../ui-layouts";
 import {
   customDomainRelationDeleteSchema,
@@ -509,6 +510,35 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     });
     validateUiDesign(generated.design, validTargets, false, domainId, bindingCatalog, sphotonCatalog.sfieldAdapter());
     json(res, { ...generated, llmCapabilityContext: domainLineage.llmManifest });
+    return true;
+  }
+  if (id === "figma-mcp-probe" && method === "POST") {
+    const input = await body(req, figmaMcpProbeSchema, 8 * 1024);
+    const result = await probeFigmaMcpServer({ serverUrl: input.serverUrl, authToken: input.authToken });
+    json(res, result);
+    return true;
+  }
+  if (id === "sphoton-import" && method === "POST") {
+    const domainId = authoringDomain();
+    const request = await body(req, sphotonDesignImportSchema, 7 * 1024 * 1024);
+    const validTargets = uiTargetOptions(registry, principalId).filter(({ target }) => layoutTargetDomain(target) === domainId);
+    const customKeys = domainId === "wealth"
+      ? [...new Set(profileStore.list().flatMap((p) => (p.customAttributes ?? []).map((a) => `custom.${a.key}`)))]
+      : [];
+    const bindingCatalog = sphotonCatalog.catalogForDomain(domainId);
+    const domainLineage = getCapabilityLineage(domainId);
+    const imported = await importDesignToSphoton({
+      request,
+      domainId,
+      validTargets,
+      customAttributeKeys: customKeys,
+      bindingCatalog,
+      capabilityLineagePrompt: domainLineage.llmManifest.promptBlock,
+      gateway,
+      dataDir,
+    });
+    validateUiDesign(imported.design, validTargets, false, domainId, bindingCatalog, sphotonCatalog.sfieldAdapter());
+    json(res, { ...imported, llmCapabilityContext: domainLineage.llmManifest });
     return true;
   }
   if (id === "widgets" && method === "GET") {

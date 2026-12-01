@@ -416,6 +416,19 @@ export const api = {
     boundKeys: string[];
     summary: string;
   }>("/api/admin/ui-layout-generate?domain=" + domainId, { prompt }),
+  probeFigmaMcp: (serverUrl: string, authToken?: string) =>
+    request<import("../server/figma-mcp-import").FigmaMcpProbeResult>(
+      "/api/admin/figma-mcp-probe",
+      { serverUrl, ...(authToken ? { authToken } : {}) },
+    ),
+  importDesignToSphoton: (
+    input: import("../server/figma-mcp-import").SphotonDesignImportInput,
+    domainId: Conversation["domainId"] = "wealth",
+  ) =>
+    request<import("../server/figma-mcp-import").SphotonDesignImportResult>(
+      "/api/admin/sphoton-import?domain=" + domainId,
+      input,
+    ),
   widgets: (domainId: Conversation["domainId"] = "wealth") => request<{ widgets: SavedWidget[] }>("/api/admin/widgets?domain=" + domainId),
   generateWidget: (input: string | {
     prompt?: string;

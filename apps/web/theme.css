@@ -139,6 +139,7 @@
   --layout-pale: #172b1b;
 }
 
+:root[data-theme="dark"] .ui-builder,
 :root[data-theme="dark"] .ui-builder-page {
   --builder-green: #3a922a;
   --builder-green-dark: #74d965;
@@ -147,6 +148,8 @@
   --builder-muted: #98a89d;
   --builder-border: #27322a;
   --builder-surface: #161c18;
+  background: var(--paper);
+  color: var(--ink);
 }
 
 /* -------------------------------------------------------------------------- */

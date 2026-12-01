@@ -458,9 +458,11 @@ export async function generateBoundUiLayoutWithLlm(input: {
   customAttributeKeys?: string[];
   bindingCatalog?: SphotonBindingCatalog;
   capabilityLineagePrompt?: string;
+  image?: { base64: string; mimeType: string };
+  designContextBlock?: string;
   signal?: AbortSignal;
 }): Promise<GeneratedBoundUiLayout> {
-  const { prompt, gateway, dataDir, domainId, validTargets, bindingCatalog, capabilityLineagePrompt } = input;
+  const { prompt, gateway, dataDir, domainId, validTargets, bindingCatalog, capabilityLineagePrompt, image, designContextBlock } = input;
   const customKeys = domainId === "wealth" ? input.customAttributeKeys ?? [] : [];
   const fields = dataDictionary.filter(({ key }) => bindingDomain(key) === domainId);
   const allowedKeys = new Set<string>([...fields.map(({ key }) => key), ...customKeys]);
@@ -468,11 +470,12 @@ export async function generateBoundUiLayoutWithLlm(input: {
     const controller = new AbortController();
     const onParentAbort = () => controller.abort();
     input.signal?.addEventListener("abort", onParentAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), 16_000);
+    const timer = setTimeout(() => controller.abort(), image ? 24_000 : 16_000);
     timer.unref();
     try {
       const systemPrompt = buildLayoutSystemPrompt(domainId, fields, validTargets, customKeys, bindingCatalog, capabilityLineagePrompt);
-      const raw = await callConfiguredLlmJson(gateway, dataDir, systemPrompt, prompt, controller.signal);
+      const fullPrompt = designContextBlock ? `${prompt}\n\n${designContextBlock}` : prompt;
+      const raw = await callConfiguredLlmJson(gateway, dataDir, systemPrompt, fullPrompt, controller.signal, image);
       const design = sanitizeCandidateDesign(raw, prompt, validTargets);
       if (design) {
         validateUiDesign(design, validTargets, false, domainId, bindingCatalog);
