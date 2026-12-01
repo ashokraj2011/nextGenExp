@@ -22,6 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
+import { CoreArchitectureDiagram } from "./core-architecture-diagram";
 import "./core-architecture.css";
 
 type AudienceLevel = "general" | "architect" | "developer";
@@ -471,6 +472,9 @@ export function CoreArchitecture() {
           </button>
         </div>
       </header>
+
+      {/* Interactive End-to-End Component & Tool Interaction Diagram */}
+      <CoreArchitectureDiagram level={level} />
 
       {/* Interactive 4-Layer Visual Stack Diagram (always visible as the shared mental model) */}
       <section className="core-arch-stack-section" aria-label="Core four-layer architecture stack">
