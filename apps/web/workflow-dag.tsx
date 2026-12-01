@@ -10,6 +10,8 @@ function stepKindLabel(type: DagStep["type"]) {
   if (type === "connector_call") return "External Connector";
   if (type === "integration_task") return "Governed Task (sfield)";
   if (type === "async_job") return "Async Settlement Timer";
+  if (type === "extract_source") return "Extract Source (sfield)";
+  if (type === "transform_data") return "Transform Data (smass)";
   return "Emit Host Portal Event";
 }
 
@@ -20,6 +22,8 @@ function stepMetaText(step: DagStep): string {
   if (step.type === "connector_call") return `Connector: ${step.connectorId} (${step.action})`;
   if (step.type === "integration_task") return `Task: ${step.toolRef}`;
   if (step.type === "async_job") return `${step.durationSeconds ?? 4}s timer · ${step.cancellable !== false ? "Cancellable" : "Locked"}`;
+  if (step.type === "extract_source") return `Source: ${step.toolRef} → ${step.outputAlias}`;
+  if (step.type === "transform_data") return `Transforms ${step.mappings.length} typed field(s) for smass`;
   return `postMessage event: ${step.eventName ?? "cep:workflow_completed"}`;
 }
 

@@ -910,4 +910,24 @@ export const api = {
     request<{ view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-delete", { id }),
   runAgentTrigger: (id: string, payload?: { personaId?: string; summary?: string; payload?: Record<string, unknown> }) =>
     request<{ run: import("../server/agent-trigger-store").AgentTriggerRunRecord; view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-run", { id, ...payload }),
+  workflowSources: () =>
+    request<{
+      sources: Array<{ ref: string; description: string; outputKeys: string[] }>;
+      exposedWorkflowTools: Array<{ ref: string; id: string; version: string; description?: string; outputs: Record<string, unknown> }>;
+      view: WorkflowsAdminView;
+    }>("/api/admin/workflow-sources"),
+  saveWorkflowPipeline: (input: WorkflowDefinitionUpsertInput) =>
+    request<{
+      view: WorkflowsAdminView;
+      exposedWorkflowTools: Array<{ ref: string; id: string; version: string; description?: string; outputs: Record<string, unknown> }>;
+    }>("/api/admin/workflow-pipeline-save", input),
+  runWorkflowPipeline: (input: { workflowId: string; domainId?: DomainPackId; personaId?: string; inputs?: Record<string, string | number | boolean> }) =>
+    request<{
+      run: WorkflowRun;
+      output: Record<string, unknown>;
+      toolRef: string;
+      outputSchema: Record<string, unknown>;
+      durationMs: number;
+      view: WorkflowsAdminView;
+    }>("/api/admin/workflow-pipeline-run", input),
 };

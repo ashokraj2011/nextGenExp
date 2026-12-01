@@ -546,7 +546,9 @@ export async function startApp(options: Options) {
     opsStore,
     salesStore,
     systemConfig,
+    workflowEngine,
   });
+  workflowEngine.setToolReader((input) => sphotonCatalog.sfieldAdapter().executeRead(input));
   runtime?.setSmassBridge(sphotonCatalog);
   const toolOnboarding = new ToolOnboardingService({
     systemConfig,

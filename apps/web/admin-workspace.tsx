@@ -12,6 +12,7 @@ const SIDEBAR_STORAGE_KEY = "cep.adminSidebarCollapsed";
 const Tools = lazy(() => import("./admin").then(({ AdminPage }) => ({ default: AdminPage })));
 const ToolOnboardingStudio = lazy(() => import("./tool-onboarding-studio").then(({ ToolOnboardingStudio }) => ({ default: ToolOnboardingStudio })));
 const AgentStudio = lazy(() => import("./agent-studio").then(({ AgentStudio }) => ({ default: AgentStudio })));
+const WorkflowStudioPage = lazy(() => import("./workflow-studio-page").then(({ WorkflowStudioPage }) => ({ default: WorkflowStudioPage })));
 const ProactiveTriggersStudio = lazy(() => import("./proactive-triggers-studio").then(({ ProactiveTriggersStudio }) => ({ default: ProactiveTriggersStudio })));
 const DataModelStudio = lazy(() => import("./data-model-studio").then(({ DataModelStudio }) => ({ default: DataModelStudio })));
 const CapabilityLineageStudio = lazy(() => import("./capability-lineage-studio").then(({ CapabilityLineageStudio }) => ({ default: CapabilityLineageStudio })));
@@ -110,6 +111,7 @@ export function AdminWorkspace() {
           {path === adminPaths.tools && <Tools />}
           {path === adminPaths.onboarding && <ToolOnboardingStudio />}
           {path === adminPaths.agents && <AgentStudio />}
+          {path === adminPaths.workflows && <WorkflowStudioPage />}
           {path === adminPaths.triggers && <ProactiveTriggersStudio />}
           {path === adminPaths.dataModels && <DataModelStudio />}
           {path === adminPaths.lineage && <CapabilityLineageStudio />}

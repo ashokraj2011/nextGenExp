@@ -89,6 +89,32 @@ export const emitHostEventStepSchema = z.object({
   messageTemplate: z.string().trim().min(1).max(240),
 }).strict();
 
+export const workflowTransformMappingSchema = z.object({
+  targetKey: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,47}$/),
+  label: z.string().trim().min(1).max(80),
+  type: z.enum(["string", "number", "boolean"]).default("string"),
+  sourcePath: z.string().trim().max(160).optional(),
+  expression: z.string().trim().max(240).optional(),
+  defaultValue: z.union([z.string(), z.number(), z.boolean()]).optional(),
+}).strict();
+export type WorkflowTransformMapping = z.infer<typeof workflowTransformMappingSchema>;
+
+export const extractSourceStepSchema = z.object({
+  ...baseStep,
+  type: z.literal("extract_source"),
+  toolRef: z.string().trim().min(3).max(120),
+  outputAlias: z.string().trim().regex(/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/),
+  inputMapping: z.record(z.string(), z.string().max(240)).default({}),
+}).strict();
+export type ExtractSourceStep = z.infer<typeof extractSourceStepSchema>;
+
+export const transformDataStepSchema = z.object({
+  ...baseStep,
+  type: z.literal("transform_data"),
+  mappings: z.array(workflowTransformMappingSchema).min(1).max(24),
+}).strict();
+export type TransformDataStep = z.infer<typeof transformDataStepSchema>;
+
 export const workflowStepSchema = z.discriminatedUnion("type", [
   collectInputStepSchema,
   computeStepSchema,
@@ -97,6 +123,8 @@ export const workflowStepSchema = z.discriminatedUnion("type", [
   integrationTaskStepSchema,
   asyncJobStepSchema,
   emitHostEventStepSchema,
+  extractSourceStepSchema,
+  transformDataStepSchema,
 ]);
 export type WorkflowStep = z.infer<typeof workflowStepSchema>;
 
@@ -109,6 +137,8 @@ export const workflowDefinitionSchema = z.object({
   triggerPhrases: z.array(z.string().trim().min(3).max(120)).min(1).max(10),
   steps: z.array(workflowStepSchema).min(1).max(12),
   enabled: z.boolean().default(true),
+  mode: z.enum(["interactive", "data_pipeline"]).optional(),
+  exposeToSmass: z.boolean().optional(),
   isBuiltIn: z.boolean().optional(),
   updatedAt: z.string().trim().min(1).max(64),
 }).strict();
@@ -136,7 +166,17 @@ export type WorkflowStepRunStatus = z.infer<typeof workflowStepRunStatusSchema>;
 export const workflowStepRunSchema = z.object({
   stepId: z.string(),
   title: z.string(),
-  type: z.enum(["collect_input", "compute", "hitl_approval", "connector_call", "integration_task", "async_job", "emit_host_event"]),
+  type: z.enum([
+    "collect_input",
+    "compute",
+    "hitl_approval",
+    "connector_call",
+    "integration_task",
+    "async_job",
+    "emit_host_event",
+    "extract_source",
+    "transform_data",
+  ]),
   status: workflowStepRunStatusSchema,
   summary: z.string().optional(),
   approvalId: z.string().optional(),
@@ -149,6 +189,7 @@ export const workflowStepRunSchema = z.object({
   jobStartedAt: z.string().optional(),
   jobEndsAt: z.string().optional(),
   durationSeconds: z.number().int().optional(),
+  outputPreview: z.record(z.string(), z.unknown()).optional(),
   emittedEvent: z.object({
     eventName: z.string(),
     payload: z.record(z.string(), z.unknown()),

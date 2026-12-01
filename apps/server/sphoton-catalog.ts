@@ -6,6 +6,7 @@ import { DOMAIN_PACKS, type DomainPackId } from "../../packages/contracts/domain
 import type { RuleGlossary } from "../../packages/contracts/rule-glossary";
 import { buildDynamicRuleGlossary } from "../../packages/rule-glossary";
 import type { SystemConfigStore } from "./system-config-store";
+import type { WorkflowEngine } from "./workflow-engine";
 import {
   balanceInputSchema,
   balanceResultSchema,
@@ -262,6 +263,7 @@ export class SphotonCatalogService {
   private customModels: CustomVirtualModelFile = {};
   private customRelations: CustomDomainRelationFile = {};
   private customToolSchemas = new Map<string, SfieldToolDescriptor>();
+  private workflowEngine?: WorkflowEngine;
 
   constructor(private readonly deps: {
     tenantId: string;
@@ -274,8 +276,10 @@ export class SphotonCatalogService {
     opsStore?: OpsIncidentStore;
     salesStore?: SalesDealStore;
     systemConfig?: SystemConfigStore;
+    workflowEngine?: WorkflowEngine;
   }) {
     this.signingSecret = loadOrCreateSphotonSecret(deps.dataDir);
+    this.workflowEngine = deps.workflowEngine;
     this.smass = deps.smass ?? createCepSmassRegistry({ opsStore: deps.opsStore, salesStore: deps.salesStore });
     this.exposureFile = join(deps.dataDir, "sphoton-exposures.json");
     this.customModelsFile = join(deps.dataDir, "smass-virtual-models.json");
@@ -771,6 +775,23 @@ export class SphotonCatalogService {
     this.customToolSchemas.set(descriptor.ref, descriptor);
   }
 
+  setWorkflowEngine(engine: WorkflowEngine) {
+    this.workflowEngine = engine;
+  }
+
+  listWorkflowSourceTools(): Array<{ ref: string; description: string; outputKeys: string[] }> {
+    return this.allToolDescriptors()
+      .filter((d) => !d.ref.startsWith("workflow."))
+      .map((d) => {
+        const props = (d.outputs as { properties?: Record<string, unknown> } | undefined)?.properties ?? {};
+        return {
+          ref: d.ref,
+          description: d.description ?? d.id,
+          outputKeys: Object.keys(props),
+        };
+      });
+  }
+
   setFieldExposure(domainId: DomainPackId, exposure: DomainFieldExposure) {
     const parsed = domainFieldExposureSchema.parse(exposure);
     const list = [...(this.overrides[domainId] ?? [])].filter(
@@ -865,6 +886,11 @@ export class SphotonCatalogService {
       byRef.set(ref, custom);
     }
 
+    // Expose all enabled sfield data-extraction workflows marked exposeToSmass as closed-schema read tools
+    for (const wfDesc of this.workflowEngine?.describeSmassWorkflowTools() ?? []) {
+      byRef.set(wfDesc.ref, wfDesc);
+    }
+
     // Expose all published custom smass Virtual Models as executable closed-schema sfield read tools
     for (const virtualDesc of this.smass.describeVirtualModelTools(byRef, undefined, false)) {
       byRef.set(virtualDesc.ref, virtualDesc);
@@ -944,6 +970,9 @@ export class SphotonCatalogService {
     const domainToolRefs = new Set<string>(models.flatMap((m) => m.toolRefs));
     for (const t of catalog.tools) {
       if (!t.toolRef.startsWith("smass.")) domainToolRefs.add(t.toolRef);
+    }
+    for (const wfTool of this.workflowEngine?.describeSmassWorkflowTools() ?? []) {
+      domainToolRefs.add(wfTool.ref);
     }
 
     // Schema drift detection across all domain models (flags broken source paths immediately on the ER canvas)
@@ -1081,6 +1110,39 @@ export class SphotonCatalogService {
           return { status: "failed", toolRef, error: { code: "CUSTOMER_REQUIRED", message: "Customer scope is required for balances." } };
         }
         return { status: "succeeded", toolRef, output: readDemoBalance(profile.personaId, profile.syntheticMid, Date.now()) };
+      }
+
+      // Delegate sfield Data Extraction & Transformation workflows (`workflow.<id>@<version>`) directly to WorkflowEngine
+      if (toolRef.startsWith("workflow.") && this.workflowEngine) {
+        const wfId = toolRef.slice("workflow.".length).split("@")[0] ?? "";
+        try {
+          const result = await this.workflowEngine.executeDataPipeline(
+            wfId,
+            {
+              tenantId: scope.tenantId,
+              domainId: scope.domainId,
+              principalId: scope.principalId,
+              customerId: typeof inputs.customerId === "string" ? inputs.customerId : scope.customerId,
+              mode: scope.mode,
+            },
+            {},
+            signal,
+          );
+          if (result.run.status === "failed") {
+            return {
+              status: "failed",
+              toolRef,
+              error: { code: "WORKFLOW_PIPELINE_FAILED", message: result.run.errorMessage ?? `Workflow pipeline ${wfId} failed.` },
+            };
+          }
+          return { status: "succeeded", toolRef, output: result.output, sfieldRunId: result.run.runId };
+        } catch (err) {
+          return {
+            status: "failed",
+            toolRef,
+            error: { code: "WORKFLOW_PIPELINE_ERROR", message: err instanceof Error ? err.message : `Workflow pipeline ${wfId} failed.` },
+          };
+        }
       }
 
       // Delegate published custom Virtual Data Model tools (`smass.<modelId>.read@<version>`) directly to VDM runtime

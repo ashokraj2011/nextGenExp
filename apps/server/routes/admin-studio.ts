@@ -106,6 +106,7 @@ import { generateBoundUiLayoutWithLlm } from "../ui-layout-generator";
 import { figmaMcpProbeSchema, importDesignToSphoton, probeFigmaMcpServer, sphotonDesignImportSchema } from "../figma-mcp-import";
 import { goldenEvalInputSchema, goldenEvalRunRequestSchema, type GoldenEvalStore } from "../golden-eval-store";
 import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerStore } from "../agent-trigger-store";
+import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
 import type { SelfServicePznStore } from "../self-service-pzn-store";
 import type { ProactiveEventStore } from "../proactive-engine";
 import { previewUiLayout, recordViewOptions, uiTargetOptions, validateUiDesign } from "../ui-layouts";
@@ -1294,6 +1295,55 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       return true;
     } catch (err) {
       throw new ApiError(404, "trigger_not_found", err instanceof Error ? err.message : "Trigger not found.");
+    }
+  }
+  if (id === "workflow-sources" && method === "GET") {
+    requireOperator();
+    json(res, {
+      sources: sphotonCatalog.listWorkflowSourceTools(),
+      exposedWorkflowTools: workflowEngine.describeSmassWorkflowTools(),
+      view: workflowEngine.view(),
+    });
+    return true;
+  }
+  if (id === "workflow-pipeline-save" && method === "POST") {
+    requireOperator();
+    const input = await body(req, workflowDefinitionUpsertSchema, 128 * 1024);
+    const view = workflowEngine.upsertDefinition(input);
+    json(res, {
+      view,
+      exposedWorkflowTools: workflowEngine.describeSmassWorkflowTools(),
+    });
+    return true;
+  }
+  if (id === "workflow-pipeline-run" && method === "POST") {
+    requireOperator();
+    const input = await body(
+      req,
+      z.object({
+        workflowId: z.string().trim().min(1).max(64),
+        domainId: domainPackIdSchema.optional(),
+        personaId: z.string().trim().max(64).optional(),
+        inputs: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      }).strict(),
+      32 * 1024,
+    );
+    try {
+      const result = await workflowEngine.executeDataPipeline(
+        input.workflowId,
+        {
+          tenantId: serverTenantId,
+          domainId: input.domainId ?? "wealth",
+          principalId: requireOperator(),
+          customerId: input.personaId ?? "demo-learner",
+          mode: "draft_preview",
+        },
+        input.inputs ?? {},
+      );
+      json(res, { ...result, view: workflowEngine.view() });
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "workflow_pipeline_error", err instanceof Error ? err.message : "Could not execute data pipeline.");
     }
   }
   if (id === "system-copilot" && method === "POST") {

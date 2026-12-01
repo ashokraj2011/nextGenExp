@@ -17,6 +17,8 @@ import type { ApprovalStore } from "./approval-store";
 import type { ConnectorStore } from "./connector-store";
 import type { IntegrationTaskService } from "./integration-tasks";
 import type { TaskRun } from "../../packages/contracts/integration-task";
+import type { SfieldToolDescriptor, SfieldToolExecutionResult } from "../../packages/sphoton/adapter";
+import type { SphotonExecutionScope } from "../../packages/sphoton/contracts";
 
 export function defaultWorkflowDefinitions(nowIso: string): WorkflowDefinition[] {
   return [
@@ -207,8 +209,236 @@ export function defaultWorkflowDefinitions(nowIso: string): WorkflowDefinition[]
         },
       ],
     },
+    {
+      id: "wealth_goal_etl_pipeline",
+      name: "Customer Wealth & Goal Extraction Pipeline",
+      domain: "wealth",
+      version: "1.0.0",
+      mode: "data_pipeline",
+      exposeToSmass: true,
+      description: "sfield ETL workflow that extracts live Portfolio Snapshot + Home Goal Progress and transforms them into ready-to-bind USD & readiness KPIs for smass Virtual Data Models.",
+      triggerPhrases: ["extract wealth goal pipeline", "run wealth etl workflow"],
+      enabled: true,
+      isBuiltIn: true,
+      updatedAt: nowIso,
+      steps: [
+        {
+          id: "extract_portfolio",
+          type: "extract_source",
+          title: "Extract Live Portfolio Snapshot",
+          description: "Pulls verified cash, equities, and fixed income balances from sfield.",
+          toolRef: "portfolio.snapshot.read@1.0.0",
+          outputAlias: "portfolio",
+          inputMapping: {},
+        },
+        {
+          id: "extract_goal",
+          type: "extract_source",
+          title: "Extract Home Savings Goal History",
+          description: "Pulls target amount and latest monthly savings balance from sfield.",
+          toolRef: "goal.progress.read@1.0.0",
+          outputAlias: "goal",
+          inputMapping: {},
+        },
+        {
+          id: "transform_wealth_kpis",
+          type: "transform_data",
+          title: "Transform & Compute Readiness KPIs for smass",
+          description: "Flattens nested goal history, converts cents to USD, and derives funding % and remaining gap.",
+          mappings: [
+            { targetKey: "totalPortfolioUsd", label: "Total Portfolio ($)", type: "number", expression: "round((portfolio.cashCents + portfolio.equityCents + portfolio.fixedIncomeCents) / 100)" },
+            { targetKey: "cashReserveUsd", label: "Cash Reserve ($)", type: "number", expression: "round(portfolio.cashCents / 100)" },
+            { targetKey: "cashAllocationPct", label: "Cash Share (%)", type: "number", expression: "round(portfolio.cashCents / (portfolio.cashCents + portfolio.equityCents + portfolio.fixedIncomeCents) * 100)" },
+            { targetKey: "homeGoalSavedUsd", label: "Home Goal Saved ($)", type: "number", expression: "round(goal.history[-1].savedCents / 100)" },
+            { targetKey: "homeGoalTargetUsd", label: "Home Goal Target ($)", type: "number", expression: "round(goal.targetCents / 100)" },
+            { targetKey: "homeGoalGapUsd", label: "Remaining Goal Gap ($)", type: "number", expression: "max(0, round((goal.targetCents - goal.history[-1].savedCents) / 100))" },
+            { targetKey: "goalFundedPct", label: "Goal Funded (%)", type: "number", expression: "round(goal.history[-1].savedCents / goal.targetCents * 100)" },
+            { targetKey: "latestGoalMonth", label: "Latest Goal Month", type: "string", sourcePath: "goal.history[-1].month", defaultValue: "current" },
+          ],
+        },
+      ],
+    },
+    {
+      id: "ops_incident_health_etl",
+      name: "SRE Incident & SLO Rollup Pipeline",
+      domain: "operations",
+      version: "1.0.0",
+      mode: "data_pipeline",
+      exposeToSmass: true,
+      description: "sfield ETL workflow that extracts live IT Ops incident telemetry and computes SLO headroom and severity readiness for smass Virtual Data Models.",
+      triggerPhrases: ["extract ops incident pipeline", "run sre etl workflow"],
+      enabled: true,
+      isBuiltIn: true,
+      updatedAt: nowIso,
+      steps: [
+        {
+          id: "extract_incident",
+          type: "extract_source",
+          title: "Extract Active Incident Telemetry",
+          description: "Reads live incident latency, error rate, and release version via sfield.",
+          toolRef: "ops.incident.read@1.0.0",
+          outputAlias: "incident",
+          inputMapping: {},
+        },
+        {
+          id: "transform_incident_kpis",
+          type: "transform_data",
+          title: "Transform Incident & SLO Metrics for smass",
+          description: "Shapes incident attributes and computes SLO latency headroom against the 200ms threshold.",
+          mappings: [
+            { targetKey: "incidentId", label: "Incident ID", type: "string", sourcePath: "incident.id", defaultValue: "none" },
+            { targetKey: "service", label: "Service", type: "string", sourcePath: "incident.service", defaultValue: "unknown" },
+            { targetKey: "severity", label: "Severity", type: "string", sourcePath: "incident.severity", defaultValue: "P3" },
+            { targetKey: "status", label: "Status", type: "string", sourcePath: "incident.status", defaultValue: "healthy" },
+            { targetKey: "errorRatePct", label: "Error Rate (%)", type: "number", sourcePath: "incident.errorRatePct", defaultValue: 0 },
+            { targetKey: "p95LatencyMs", label: "p95 Latency (ms)", type: "number", sourcePath: "incident.p95LatencyMs", defaultValue: 0 },
+            { targetKey: "sloHeadroomMs", label: "SLO Headroom vs 200ms", type: "number", expression: "200 - incident.p95LatencyMs" },
+            { targetKey: "releaseVersion", label: "Release Version", type: "string", sourcePath: "incident.releaseVersion", defaultValue: "n/a" },
+          ],
+        },
+      ],
+    },
   ];
 }
+
+function extractJsonPath(root: Record<string, unknown>, path: string): unknown {
+  const tokens: Array<string | number> = [];
+  const regex = /([^.[\]]+)|\[(-?\d+)\]/g;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(path.trim())) !== null) {
+    if (match[1] !== undefined) tokens.push(match[1]);
+    else if (match[2] !== undefined) tokens.push(Number(match[2]));
+  }
+  let current: unknown = root;
+  for (const token of tokens) {
+    if (current === null || current === undefined) return undefined;
+    if (typeof token === "number") {
+      if (!Array.isArray(current)) return undefined;
+      const idx = token < 0 ? current.length + token : token;
+      current = current[idx];
+    } else if (typeof current === "object") {
+      current = (current as Record<string, unknown>)[token];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
+}
+
+function evalSafeArithmetic(expr: string): number | undefined {
+  const tokens = expr.match(/\d+(?:\.\d+)?|[()+\-*/,]|[a-zA-Z_][a-zA-Z0-9_]*/g);
+  if (!tokens) return undefined;
+  let pos = 0;
+
+  const parseExpr = (): number => {
+    let val = parseTerm();
+    while (tokens[pos] === "+" || tokens[pos] === "-") {
+      const op = tokens[pos++];
+      const rhs = parseTerm();
+      val = op === "+" ? val + rhs : val - rhs;
+    }
+    return val;
+  };
+
+  const parseTerm = (): number => {
+    let val = parseFactor();
+    while (tokens[pos] === "*" || tokens[pos] === "/") {
+      const op = tokens[pos++];
+      const rhs = parseFactor();
+      val = op === "*" ? val * rhs : rhs === 0 ? 0 : val / rhs;
+    }
+    return val;
+  };
+
+  const parseFactor = (): number => {
+    if (tokens[pos] === "-") {
+      pos++;
+      return -parseFactor();
+    }
+    if (tokens[pos] === "(") {
+      pos++;
+      const inner = parseExpr();
+      if (tokens[pos] === ")") pos++;
+      return inner;
+    }
+    const tok = tokens[pos++];
+    if (!tok) return 0;
+    if (/^\d/.test(tok)) return Number(tok);
+    if (tokens[pos] === "(") {
+      pos++;
+      const args: number[] = [];
+      if (tokens[pos] !== ")") {
+        args.push(parseExpr());
+        while (tokens[pos] === ",") {
+          pos++;
+          args.push(parseExpr());
+        }
+      }
+      if (tokens[pos] === ")") pos++;
+      switch (tok.toLowerCase()) {
+        case "round": return Math.round(args[0] ?? 0);
+        case "floor": return Math.floor(args[0] ?? 0);
+        case "ceil": return Math.ceil(args[0] ?? 0);
+        case "abs": return Math.abs(args[0] ?? 0);
+        case "max": return args.length ? Math.max(...args) : 0;
+        case "min": return args.length ? Math.min(...args) : 0;
+        default: return args[0] ?? 0;
+      }
+    }
+    return 0;
+  };
+
+  const out = parseExpr();
+  return Number.isFinite(out) ? out : undefined;
+}
+
+function evaluateTransformExpression(expr: string, context: Record<string, unknown>, targetType: "string" | "number" | "boolean"): unknown {
+  const trimmed = expr.trim();
+  // String helpers: upper(path), lower(path), concat(a, b, ...)
+  const fnMatch = trimmed.match(/^(upper|lower|coalesce|concat)\((.*)\)$/i);
+  if (fnMatch) {
+    const fn = fnMatch[1]!.toLowerCase();
+    const rawArgs = fnMatch[2]!.split(",").map((s) => s.trim()).filter(Boolean);
+    const vals = rawArgs.map((arg) => {
+      if ((arg.startsWith('"') && arg.endsWith('"')) || (arg.startsWith("'") && arg.endsWith("'"))) {
+        return arg.slice(1, -1);
+      }
+      if (/^-?\d+(?:\.\d+)?$/.test(arg)) return Number(arg);
+      return extractJsonPath(context, arg);
+    });
+    if (fn === "upper") return String(vals[0] ?? "").toUpperCase();
+    if (fn === "lower") return String(vals[0] ?? "").toLowerCase();
+    if (fn === "coalesce") return vals.find((v) => v !== undefined && v !== null && v !== "");
+    if (fn === "concat") return vals.map((v) => String(v ?? "")).join("");
+  }
+
+  // Substitute dotted / bracketed paths into arithmetic expression
+  const substituted = trimmed.replace(/[a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+|\[-?\d+\])+/g, (pathToken) => {
+    const resolved = extractJsonPath(context, pathToken);
+    const num = typeof resolved === "number" ? resolved : Number(resolved);
+    return Number.isFinite(num) ? String(num) : "0";
+  });
+
+  if (targetType === "number") {
+    const calc = evalSafeArithmetic(substituted);
+    return calc ?? 0;
+  }
+  if (targetType === "boolean") {
+    const calc = evalSafeArithmetic(substituted);
+    return calc !== undefined ? calc !== 0 : Boolean(extractJsonPath(context, trimmed));
+  }
+  const direct = extractJsonPath(context, trimmed);
+  if (direct !== undefined) return String(direct);
+  const calc = evalSafeArithmetic(substituted);
+  return calc !== undefined ? String(calc) : substituted;
+}
+
+export type WorkflowToolReader = (input: {
+  toolRef: string;
+  inputs: Record<string, unknown>;
+  scope: SphotonExecutionScope;
+  signal?: AbortSignal;
+}) => Promise<SfieldToolExecutionResult>;
 
 function resolvePath(path: string, run: WorkflowRun): unknown {
   const [scope, key] = path.split(".");
@@ -273,6 +503,7 @@ export class WorkflowEngine {
   private readonly runsPath: string;
   private definitions: WorkflowDefinition[];
   private runs: WorkflowRun[];
+  private toolReader?: WorkflowToolReader;
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly listeners = new Map<string, Set<(run: WorkflowRun) => void>>();
 
@@ -290,7 +521,13 @@ export class WorkflowEngine {
     this.runs = this.loadRuns();
   }
 
+  setToolReader(reader: WorkflowToolReader): void {
+    this.toolReader = reader;
+  }
+
   private loadDefinitions(): WorkflowDefinition[] {
+    const nowIso = new Date().toISOString();
+    const defaults = defaultWorkflowDefinitions(nowIso);
     if (existsSync(this.defsPath)) {
       try {
         const raw = JSON.parse(readFileSync(this.defsPath, "utf8")) as unknown;
@@ -299,13 +536,254 @@ export class WorkflowEngine {
             .map((item) => workflowDefinitionSchema.safeParse(item))
             .filter((res): res is { success: true; data: WorkflowDefinition } => res.success)
             .map((res) => res.data);
-          if (valid.length > 0) return valid;
+          if (valid.length > 0) {
+            const missingBuiltInPipelines = defaults.filter(
+              (d) => d.mode === "data_pipeline" && !valid.some((v) => v.id === d.id),
+            );
+            if (missingBuiltInPipelines.length > 0) {
+              const merged = [...valid, ...missingBuiltInPipelines];
+              this.saveDefinitions(merged);
+              return merged;
+            }
+            return valid;
+          }
         }
       } catch { /* fall through */ }
     }
-    const seeded = defaultWorkflowDefinitions(new Date().toISOString());
-    this.saveDefinitions(seeded);
-    return seeded;
+    this.saveDefinitions(defaults);
+    return defaults;
+  }
+
+  /**
+   * Projects every enabled sfield workflow marked `exposeToSmass: true` as a closed-schema
+   * `workflow.<id>@<version>` read tool so smass Virtual Data Models can discover, introspect,
+   * map, and execute sfield data extraction & transformation pipelines directly.
+   */
+  describeSmassWorkflowTools(): SfieldToolDescriptor[] {
+    const out: SfieldToolDescriptor[] = [];
+    for (const def of this.definitions) {
+      if (!def.enabled || !def.exposeToSmass) continue;
+      const properties: Record<string, Record<string, unknown>> = {};
+      const required: string[] = [];
+      for (const step of def.steps) {
+        if (step.type === "transform_data") {
+          for (const m of step.mappings) {
+            properties[m.targetKey] = {
+              type: m.type,
+              description: m.label,
+            };
+            required.push(m.targetKey);
+          }
+        }
+      }
+      if (Object.keys(properties).length === 0) {
+        properties.summary = { type: "string", description: "Workflow pipeline output summary" };
+      }
+      const id = `workflow.${def.id}`;
+      out.push({
+        ref: `${id}@${def.version}`,
+        id,
+        version: def.version,
+        description: `[sfield Workflow ETL] ${def.description}`,
+        inputs: {
+          type: "object",
+          properties: {
+            customerId: { type: "string", description: "Optional customer persona ID" },
+          },
+        },
+        outputs: {
+          type: "object",
+          properties,
+          required,
+        },
+      });
+    }
+    return out;
+  }
+
+  /**
+   * Executes an sfield data extraction & transformation workflow end-to-end and returns
+   * the transformed record (for smass VDM consumption or Workflow Studio live testing).
+   */
+  async executeDataPipeline(
+    workflowId: string,
+    scope: SphotonExecutionScope,
+    initialInputs: Record<string, string | number | boolean> = {},
+    signal?: AbortSignal,
+  ): Promise<{
+    run: WorkflowRun;
+    output: Record<string, unknown>;
+    toolRef: string;
+    outputSchema: Record<string, unknown>;
+    durationMs: number;
+  }> {
+    const startedAt = performance.now();
+    const def = this.definitions.find((d) => d.id === workflowId);
+    if (!def) {
+      throw new Error(`Workflow "${workflowId}" not found.`);
+    }
+    const nowIso = new Date().toISOString();
+    const run: WorkflowRun = {
+      runId: makeId("wfrun"),
+      workflowId: def.id,
+      workflowName: def.name,
+      workflowVersion: def.version,
+      domain: def.domain,
+      personaId: scope.customerId || "demo-learner",
+      actorName: scope.principalId || "smass-pipeline",
+      status: "running_job",
+      currentStepIndex: 0,
+      inputs: { ...initialInputs },
+      computed: {},
+      steps: def.steps.map((s) => ({
+        stepId: s.id,
+        title: s.title,
+        type: s.type,
+        status: "pending",
+      })),
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    const extractedContext: Record<string, unknown> = { inputs: { ...initialInputs } };
+    const output: Record<string, unknown> = {};
+    const properties: Record<string, Record<string, unknown>> = {};
+
+    for (let idx = 0; idx < def.steps.length; idx++) {
+      const step = def.steps[idx]!;
+      const stepStart = new Date().toISOString();
+      run.currentStepIndex = idx;
+
+      if (step.when) {
+        const check = evaluateCondition(step.when, run);
+        if (!check.matched) {
+          run.steps[idx] = {
+            ...run.steps[idx]!,
+            status: "skipped",
+            summary: `Skipped (${check.reason}).`,
+            startedAt: stepStart,
+            finishedAt: new Date().toISOString(),
+          };
+          continue;
+        }
+      }
+
+      if (step.type === "extract_source") {
+        if (!this.toolReader) {
+          run.steps[idx] = {
+            ...run.steps[idx]!,
+            status: "failed",
+            toolRef: step.toolRef,
+            summary: "sfield tool reader is not attached to WorkflowEngine.",
+            startedAt: stepStart,
+            finishedAt: new Date().toISOString(),
+          };
+          run.status = "failed";
+          run.errorMessage = run.steps[idx]!.summary;
+          break;
+        }
+        const resolvedInputs: Record<string, unknown> = {};
+        for (const [k, tpl] of Object.entries(step.inputMapping ?? {})) {
+          resolvedInputs[k] = interpolate(tpl, run);
+        }
+        const toolResult = await this.toolReader({
+          toolRef: step.toolRef,
+          inputs: resolvedInputs,
+          scope,
+          signal,
+        });
+        if (toolResult.status !== "succeeded") {
+          run.steps[idx] = {
+            ...run.steps[idx]!,
+            status: "failed",
+            toolRef: step.toolRef,
+            summary: toolResult.error?.message || `Failed to extract from ${step.toolRef}.`,
+            startedAt: stepStart,
+            finishedAt: new Date().toISOString(),
+          };
+          run.status = "failed";
+          run.errorMessage = run.steps[idx]!.summary;
+          break;
+        }
+        extractedContext[step.outputAlias] = toolResult.output;
+        const previewObj = toolResult.output && typeof toolResult.output === "object" && !Array.isArray(toolResult.output)
+          ? (toolResult.output as Record<string, unknown>)
+          : { value: toolResult.output };
+        run.steps[idx] = {
+          ...run.steps[idx]!,
+          status: "completed",
+          toolRef: step.toolRef,
+          sfieldRunId: toolResult.sfieldRunId,
+          summary: `Extracted ${Object.keys(previewObj).length} field(s) from ${step.toolRef} → alias "${step.outputAlias}".`,
+          outputPreview: previewObj,
+          startedAt: stepStart,
+          finishedAt: new Date().toISOString(),
+        };
+        continue;
+      }
+
+      if (step.type === "transform_data") {
+        const transformed: Record<string, unknown> = {};
+        for (const mapping of step.mappings) {
+          let val: unknown;
+          if (mapping.expression?.trim()) {
+            val = evaluateTransformExpression(mapping.expression, extractedContext, mapping.type);
+          } else if (mapping.sourcePath?.trim()) {
+            val = extractJsonPath(extractedContext, mapping.sourcePath);
+          }
+          if (val === undefined || val === null) {
+            val = mapping.defaultValue;
+          }
+          if (mapping.type === "number") {
+            const n = typeof val === "number" ? val : Number(val);
+            val = Number.isFinite(n) ? n : (typeof mapping.defaultValue === "number" ? mapping.defaultValue : 0);
+          } else if (mapping.type === "boolean") {
+            val = Boolean(val);
+          } else if (val !== undefined && val !== null) {
+            val = String(val);
+          } else {
+            val = "";
+          }
+          transformed[mapping.targetKey] = val;
+          output[mapping.targetKey] = val;
+          properties[mapping.targetKey] = { type: mapping.type, description: mapping.label };
+          if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") {
+            run.computed[mapping.targetKey] = val;
+          }
+        }
+        extractedContext[step.id] = transformed;
+        run.steps[idx] = {
+          ...run.steps[idx]!,
+          status: "completed",
+          summary: `Transformed ${step.mappings.length} typed field(s) for smass output schema.`,
+          outputPreview: transformed,
+          startedAt: stepStart,
+          finishedAt: new Date().toISOString(),
+        };
+        continue;
+      }
+
+      run.steps[idx] = {
+        ...run.steps[idx]!,
+        status: "skipped",
+        summary: `Interactive step "${step.type}" skipped during headless data pipeline extraction.`,
+        startedAt: stepStart,
+        finishedAt: new Date().toISOString(),
+      };
+    }
+
+    if (run.status !== "failed") {
+      run.status = "completed";
+      run.completedAt = new Date().toISOString();
+    }
+    this.persistRun(run);
+    return {
+      run,
+      output,
+      toolRef: `workflow.${def.id}@${def.version}`,
+      outputSchema: { type: "object", properties },
+      durationMs: Math.max(1, Math.round(performance.now() - startedAt)),
+    };
   }
 
   private saveDefinitions(next: WorkflowDefinition[]): void {
