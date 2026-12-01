@@ -65,6 +65,18 @@ npm ci
 npm run build
 ```
 
+#### Install from a custom npm registry (Artifactory / Nexus / Verdaccio / internal mirror)
+
+`.npmrc` sets `omit-lockfile-registry-resolved=true` so `package-lock.json` stays registry-independent. Use `install:registry` (or `bootstrap:registry` for `npm ci` + `build:sfield`):
+
+```sh
+# Pass the registry URL directly
+npm run install:registry -- --registry https://artifactory.corp.local/artifactory/api/npm/npm-virtual/
+
+# Or set NPM_CUSTOM_REGISTRY (in your shell or .env) and optional NPM_REGISTRY_TOKEN
+NPM_CUSTOM_REGISTRY=https://npm.internal.example/ npm run bootstrap:registry
+```
+
 ### 1. Run with GitHub Copilot ACP (default)
 
 Sign in with Copilot CLI (`copilot login`), then start CEP. The app and chat harness use Copilot ACP with automatic model selection when no provider or office gateway URL is configured.

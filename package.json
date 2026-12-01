@@ -9,6 +9,8 @@
   },
   "scripts": {
     "bootstrap": "npm ci && npm run build:sfield",
+    "install:registry": "node --env-file-if-exists=.env scripts/install-custom-registry.mjs",
+    "bootstrap:registry": "node --env-file-if-exists=.env scripts/install-custom-registry.mjs --ci --build",
     "dev": "npm run build:sfield && node --env-file-if-exists=.env --import tsx apps/server/main.ts --dev",
     "start": "node --env-file-if-exists=.env --import tsx apps/server/main.ts",
     "start:openai": "node --env-file-if-exists=.env.openai --import tsx apps/server/main.ts --openai",
