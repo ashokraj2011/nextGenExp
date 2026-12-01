@@ -910,6 +910,17 @@ export const api = {
     request<{ view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-delete", { id }),
   runAgentTrigger: (id: string, payload?: { personaId?: string; summary?: string; payload?: Record<string, unknown> }) =>
     request<{ run: import("../server/agent-trigger-store").AgentTriggerRunRecord; view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-run", { id, ...payload }),
+  workflowGrammar: () =>
+    request<{
+      grammarVersion: string;
+      schema: Record<string, unknown>;
+    }>("/api/admin/workflow-grammar"),
+  workflowCopilot: (input: {
+    message: string;
+    currentWorkflow?: WorkflowDefinitionUpsertInput;
+    modeHint?: "auto" | "data_pipeline" | "interactive";
+  }) =>
+    request<import("../server/workflow-copilot").WorkflowCopilotResponse>("/api/admin/workflow-copilot", input),
   workflowSources: () =>
     request<{
       sources: Array<{ ref: string; description: string; outputKeys: string[] }>;

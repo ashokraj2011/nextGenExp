@@ -110,3 +110,95 @@ test("sfield Workflow Studio executes data extraction/transformation pipelines a
     await preview.close();
   }
 });
+
+test("sfield Workflow Studio exposes formal sfield.workflow.v1 JSON Grammar and conversational Workflow Copilot", async () => {
+  const preview = await startTestPreview();
+  try {
+    const client = await testClient(preview.url);
+
+    // 1. Fetch formal JSON Grammar schema
+    const grammar = await client.request<{
+      grammarVersion: string;
+      schema: { $schema?: string; properties?: Record<string, unknown> };
+    }>("/api/admin/workflow-grammar", undefined, 200);
+    assert.equal(grammar.grammarVersion, "sfield.workflow.v1");
+    assert.equal(grammar.schema.$schema, "https://json-schema.org/draft/2020-12/schema");
+    assert.ok(grammar.schema.properties && "steps" in grammar.schema.properties);
+
+    // 2. Design an ETL Data Pipeline conversationally for smass
+    const etlDraft = await client.request<{
+      reply: string;
+      grammarVersion: string;
+      grammarValid: boolean;
+      smassOutputFields: string[];
+      workflow: {
+        id: string;
+        mode?: string;
+        exposeToSmass?: boolean;
+        steps: Array<{ type: string; mappings?: Array<{ targetKey: string }> }>;
+      };
+    }>(
+      "/api/admin/workflow-copilot",
+      {
+        message: "Build a Wealth Portfolio & Goal ETL data pipeline exposed to smass",
+        modeHint: "data_pipeline",
+      },
+      200,
+    );
+    assert.equal(etlDraft.grammarVersion, "sfield.workflow.v1");
+    assert.equal(etlDraft.grammarValid, true);
+    assert.equal(etlDraft.workflow.mode, "data_pipeline");
+    assert.equal(etlDraft.workflow.exposeToSmass, true);
+    assert.ok(etlDraft.workflow.steps.some((s) => s.type === "extract_source"));
+    assert.ok(etlDraft.workflow.steps.some((s) => s.type === "transform_data"));
+
+    // 3. Iteratively refine the pipeline in chat to add a computed field
+    const refined = await client.request<{
+      grammarValid: boolean;
+      smassOutputFields: string[];
+      workflow: {
+        id: string;
+        steps: Array<{ type: string; mappings?: Array<{ targetKey: string }> }>;
+      };
+    }>(
+      "/api/admin/workflow-copilot",
+      {
+        message: "Add equityAllocationPct computed field to this pipeline",
+        currentWorkflow: etlDraft.workflow,
+        modeHint: "data_pipeline",
+      },
+      200,
+    );
+    assert.equal(refined.grammarValid, true);
+    assert.ok(
+      refined.smassOutputFields.includes("equityAllocationPct"),
+      `Expected equityAllocationPct in smassOutputFields, got: ${refined.smassOutputFields.join(", ")}`,
+    );
+
+    // 4. Design an Interactive HITL Workflow with 4-Eyes Dual-Control threshold via chat
+    const hitlDraft = await client.request<{
+      grammarVersion: string;
+      grammarValid: boolean;
+      workflow: {
+        id: string;
+        mode?: string;
+        steps: Array<{ type: string; dualControl?: boolean; when?: { field: string; op: string; value: number | string | boolean } }>;
+      };
+    }>(
+      "/api/admin/workflow-copilot",
+      {
+        message: "Build an Insurance Claim Payout interactive workflow with 4-eyes dual-control HITL above $2500",
+        modeHint: "interactive",
+      },
+      200,
+    );
+    assert.equal(hitlDraft.grammarValid, true);
+    assert.equal(hitlDraft.workflow.mode, "interactive");
+    const gate = hitlDraft.workflow.steps.find((s) => s.type === "hitl_approval");
+    assert.ok(gate, "Expected a hitl_approval step in synthesized HITL workflow");
+    assert.equal(gate.dualControl, true);
+    assert.equal(gate.when?.value, 2500);
+  } finally {
+    await preview.close();
+  }
+});

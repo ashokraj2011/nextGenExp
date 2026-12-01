@@ -107,6 +107,8 @@ import { figmaMcpProbeSchema, importDesignToSphoton, probeFigmaMcpServer, sphoto
 import { goldenEvalInputSchema, goldenEvalRunRequestSchema, type GoldenEvalStore } from "../golden-eval-store";
 import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerStore } from "../agent-trigger-store";
 import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
+import { SFIELD_WORKFLOW_GRAMMAR_VERSION, sfieldWorkflowJsonSchema } from "../../../packages/contracts/workflow-grammar";
+import { runWorkflowCopilot, workflowCopilotRequestSchema } from "../workflow-copilot";
 import type { SelfServicePznStore } from "../self-service-pzn-store";
 import type { ProactiveEventStore } from "../proactive-engine";
 import { previewUiLayout, recordViewOptions, uiTargetOptions, validateUiDesign } from "../ui-layouts";
@@ -1295,6 +1297,30 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       return true;
     } catch (err) {
       throw new ApiError(404, "trigger_not_found", err instanceof Error ? err.message : "Trigger not found.");
+    }
+  }
+  if (id === "workflow-grammar" && method === "GET") {
+    requireOperator();
+    json(res, {
+      grammarVersion: SFIELD_WORKFLOW_GRAMMAR_VERSION,
+      schema: sfieldWorkflowJsonSchema,
+    });
+    return true;
+  }
+  if (id === "workflow-copilot" && method === "POST") {
+    requireOperator();
+    const request = await body(req, workflowCopilotRequestSchema, 128 * 1024);
+    try {
+      const result = await runWorkflowCopilot({
+        request,
+        availableSources: sphotonCatalog.listWorkflowSourceTools(),
+        gateway,
+        dataDir,
+      });
+      json(res, result);
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "workflow_copilot_error", err instanceof Error ? err.message : "Could not synthesize workflow.");
     }
   }
   if (id === "workflow-sources" && method === "GET") {
