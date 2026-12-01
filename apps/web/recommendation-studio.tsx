@@ -7,6 +7,7 @@ import {
   Check,
   CheckCircle2,
   FileText,
+  GitBranch,
   Layers,
   MessageSquare,
   Play,
@@ -41,9 +42,10 @@ import {
 } from "../../packages/contracts/self-service-pzn";
 import { api, toolSetupErrorMessage } from "./api";
 import { RecommendationChatExperience } from "./recommendation-chat";
+import { TreatmentMapPanel } from "./treatment-map-panel";
 import "./recommendation-studio.css";
 
-type StudioTab = "contexts" | "contents" | "rules" | "dictionary" | "simulator";
+type StudioTab = "treatment_map" | "contexts" | "contents" | "rules" | "dictionary" | "simulator";
 
 function slugify(value: string): string {
   const cleaned = value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "_").replace(/^[^a-z]+/, "");
@@ -114,8 +116,8 @@ function blankRule(firstNs = "portfolio", firstAttr = "cash_usd", firstOp: PznOp
 
 export function RecommendationStudio() {
   const [workspace, setWorkspace] = useState<PznStudioWorkspaceState | null>(null);
-  const [studioMode, setStudioMode] = useState<"chat" | "classic">("chat");
-  const [tab, setTab] = useState<StudioTab>("contexts");
+  const [studioMode, setStudioMode] = useState<"chat" | "classic">("classic");
+  const [tab, setTab] = useState<StudioTab>("treatment_map");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -402,6 +404,9 @@ export function RecommendationStudio() {
       </header>
 
       <nav className="pzn-tabs" role="tablist" aria-label="Recommendation Self-Service sections">
+        <button type="button" role="tab" aria-selected={tab === "treatment_map"} className={"pzn-tab" + (tab === "treatment_map" ? " is-active" : "")} onClick={() => setTab("treatment_map")}>
+          <GitBranch size={15} /> Treatment Map
+        </button>
         <button type="button" role="tab" aria-selected={tab === "contexts"} className={"pzn-tab" + (tab === "contexts" ? " is-active" : "")} onClick={() => setTab("contexts")}>
           <Layers size={15} /> 1. Contexts &amp; Publish
         </button>
@@ -421,6 +426,32 @@ export function RecommendationStudio() {
 
       {notice && <p className="pzn-notice" role="status">{notice}</p>}
       {error && <p className="pzn-error" role="alert">{error}</p>}
+
+      {/* ============ TAB 0: TREATMENT MAP ============ */}
+      {tab === "treatment_map" && (
+        <TreatmentMapPanel
+          workspace={workspace}
+          onWorkspaceUpdate={(ws, msg) => {
+            hydrateSelection(ws);
+            setNotice(msg);
+          }}
+          onJumpToContext={(contextId) => {
+            const ctx = workspace.contexts.find((c) => c.contextId === contextId);
+            if (ctx) loadContextIntoForm(ctx);
+            setTab("contexts");
+          }}
+          onJumpToRule={(ruleId) => {
+            const rule = workspace.rules.find((r) => r.ruleId === ruleId);
+            if (rule) loadRuleIntoForm(rule);
+            setTab("rules");
+          }}
+          onJumpToSimulator={(contextId) => {
+            setSimContextId(contextId);
+            setSimUseDraft(true);
+            setTab("simulator");
+          }}
+        />
+      )}
 
       {/* ============ TAB 1: CONTEXTS & PUBLISH ============ */}
       {tab === "contexts" && (

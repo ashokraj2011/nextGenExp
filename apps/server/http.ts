@@ -71,6 +71,8 @@ import { workflowDefinitionUpsertSchema } from "../../packages/contracts/workflo
 import { generateWorkflowWithLlm } from "./workflow-generator";
 import { mcpDiscoverRequestSchema, mcpImportRequestSchema } from "../../packages/contracts/mcp-discovery";
 import { ProactiveEventStore } from "./proactive-engine";
+import { GoldenEvalStore } from "./golden-eval-store";
+import { AgentTriggerStore, triggerWebhookBodySchema } from "./agent-trigger-store";
 import { proactiveTriggerInputSchema } from "../../packages/contracts/proactive-events";
 import { KnowledgeBaseStore } from "./knowledge-base";
 import { knowledgeDocumentUpsertSchema } from "../../packages/contracts/knowledge-base";
@@ -441,6 +443,8 @@ export async function startApp(options: Options) {
   });
   const uxEvolution = new UxEvolutionStore(options.dataDir);
   const evalRunner = new EvalRunnerStore(options.dataDir);
+  const goldenEvals = new GoldenEvalStore(options.dataDir);
+  const agentTriggers = new AgentTriggerStore(options.dataDir);
   const handoffStore = new HandoffStore(options.dataDir);
   const watchcardStore = new WatchcardStore(options.dataDir);
   const agentDelegation = new AgentDelegationStore(options.dataDir);
@@ -566,6 +570,7 @@ export async function startApp(options: Options) {
     approvalDispatcher,
     now,
   });
+  if (options.startScheduledJobs !== false) agentTriggers.startScheduler({ customAgents, proactiveStore });
   workflowEngine.setIntegrationService(integrationService);
   const gatewayView = () => gatewayConfig.view(options.gateway, Boolean(options.onGatewayActivated), options.launchGatewaySource);
   const restartGateway = () => {
@@ -1056,6 +1061,20 @@ export async function startApp(options: Options) {
     const viewer = { customer: selectedProfile, operator };
     if (created) res.setHeader("Set-Cookie", sessionCookie + "=" + principalId + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000");
 
+    if (pathname.startsWith("/api/triggers/webhook/") && req.method === "POST") {
+      const eventKey = decodeURIComponent(pathname.slice("/api/triggers/webhook/".length)).trim();
+      if (!/^[a-zA-Z0-9._-]{1,80}$/.test(eventKey)) {
+        throw new ApiError(400, "invalid_event_key", "Invalid webhook event key.");
+      }
+      const payload = await body(req, triggerWebhookBodySchema, 32 * 1024).catch(() => ({}));
+      try {
+        const result = await agentTriggers.fireTrigger(eventKey, { customAgents, proactiveStore }, payload);
+        return json(res, result, 200);
+      } catch (err) {
+        throw new ApiError(404, "trigger_not_found", err instanceof Error ? err.message : "Trigger webhook not found.");
+      }
+    }
+
     const [resource, id, operation, extra] = pathname.slice(5).split("/");
     if (extra !== undefined || (id && !idPattern.test(id)) || (operation && !idPattern.test(operation))) {
       throw new ApiError(404, "not_found", "This item is unavailable.");
@@ -1291,7 +1310,7 @@ export async function startApp(options: Options) {
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
       omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
-      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, now, json, body, requireOperator, requireChatDomain,
+      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
     })) return;
     if (resource === "approvals" && id === "callback" && !operation && (method === "GET" || method === "POST")) {
@@ -2250,6 +2269,7 @@ export async function startApp(options: Options) {
       tradeStore.close();
       workflowEngine.close();
       scheduledJobs.close();
+      agentTriggers.stopScheduler();
       selfServicePzn.close();
       experienceComposer.close();
       unregisterLlmEgressContext(options.dataDir);

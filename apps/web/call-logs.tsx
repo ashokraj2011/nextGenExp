@@ -12,6 +12,7 @@ import { formatGlossaryCondition } from "../../packages/contracts/rule-glossary"
 import { customerWorkflow } from "../../packages/contracts/customer-workflows";
 import { diagnosticHref } from "./admin-navigation";
 import { api } from "./api";
+import { TurnTraceReplay } from "./turn-trace-replay";
 
 export function JsonBlock({ title, value, open = false }: { title: string; value?: InspectorPayload; open?: boolean }) {
   return <details className="trace-details trace-payload" open={open}>
@@ -231,6 +232,7 @@ function TurnPayloadLog({ turn }: { turn: TurnView }) {
       <button className="secondary-button" type="button" onClick={() => setReload((attempt) => attempt + 1)}>Retry loading logs</button>
     </div>}
     {payloads ? <>
+      <TurnTraceReplay turn={turn} payloads={payloads} />
       {payloads.timing && <CallTimings timing={payloads.timing} />}
       {(turn.semanticRoute || payloads.handoffs?.flowRouting) && <section aria-label="App flow decision">
         <h3>1. App server · Choose the flow</h3>

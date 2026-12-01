@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CheckCircle2, Download, FileCheck2, Play, ShieldAlert, ShieldCheck, XCircle } from "lucide-react";
 import type { ComplianceAuditPacket, EvalCategory, EvalRunReport } from "../../packages/contracts/eval-suite";
 import { api } from "./api";
+import { GoldenEvalPanel } from "./golden-eval-panel";
 
 function downloadTextFile(filename: string, content: string, mime: string) {
   const blob = new Blob([content], { type: mime });
@@ -106,6 +107,7 @@ export function EvalRunnerPanel() {
   };
 
   return (
+    <>
     <section className="admin-card eval-panel" aria-labelledby="eval-runner-title">
       <div className="eval-head">
         <div>
@@ -278,5 +280,7 @@ export function EvalRunnerPanel() {
         )}
       </div>
     </section>
+    <GoldenEvalPanel />
+    </>
   );
 }

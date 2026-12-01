@@ -435,10 +435,10 @@ function seedContexts(ts: string): PznContext[] {
       channel: "all",
       contextRuleIds: [],
       attachments: [
-        { contentId: "cash_yield_sweep_offer", rank: 1, ruleIds: ["high_idle_cash_rule"], ruleMatchMode: "all" },
-        { contentId: "home_goal_accelerator_text", rank: 2, ruleIds: ["home_goal_in_progress_rule"], ruleMatchMode: "all" },
-        { contentId: "beneficiary_reminder_text", rank: 3, ruleIds: ["missing_beneficiary_rule"], ruleMatchMode: "all" },
-        { contentId: "first_deposit_welcome_text", rank: 4, ruleIds: ["unfunded_account_rule"], ruleMatchMode: "all" },
+        { contentId: "cash_yield_sweep_offer", subcontextId: "cash_optimization", rank: 1, ruleIds: ["high_idle_cash_rule"], ruleMatchMode: "all" },
+        { contentId: "home_goal_accelerator_text", subcontextId: "home_savings", rank: 2, ruleIds: ["home_goal_in_progress_rule"], ruleMatchMode: "all" },
+        { contentId: "beneficiary_reminder_text", subcontextId: "account_protection", rank: 3, ruleIds: ["missing_beneficiary_rule"], ruleMatchMode: "all" },
+        { contentId: "first_deposit_welcome_text", subcontextId: "onboarding_funding", rank: 4, ruleIds: ["unfunded_account_rule"], ruleMatchMode: "all" },
       ],
       status: "published",
       publishedVersion: 1,
@@ -938,6 +938,7 @@ export class SelfServicePznStore implements ActiveSelfServicePznProvider {
       return evaluateTreatmentSelector({
         mid: req.mid,
         context: ctx,
+        ...(req.subcontextId ? { subcontextId: req.subcontextId } : {}),
         contents: this.listContents(),
         rules: this.listRules(),
         dictionary: this.getDictionary(),
@@ -959,6 +960,7 @@ export class SelfServicePznStore implements ActiveSelfServicePznProvider {
     return evaluateTreatmentSelector({
       mid: req.mid,
       context: pub.context,
+      ...(req.subcontextId ? { subcontextId: req.subcontextId } : {}),
       contents: pub.contents,
       rules: pub.rules,
       dictionary: pub.dictionary ?? this.getDictionary(),

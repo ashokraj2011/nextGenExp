@@ -175,6 +175,7 @@ export type PznRule = z.infer<typeof pznRuleSchema>;
 
 export const pznContentAttachmentSchema = z.object({
   contentId: pznSlugSchema,
+  subcontextId: pznSlugSchema.optional(),
   rank: z.number().int().positive().max(100),
   ruleIds: z.array(pznSlugSchema).max(12).default([]),
   ruleMatchMode: z.enum(["all", "any"]).default("all"),
@@ -218,6 +219,7 @@ export type PznContextPublication = z.infer<typeof pznContextPublicationSchema>;
 export const pznTsEvaluateRequestSchema = z.object({
   mid: z.string().trim().min(1).max(100),
   contextId: pznSlugSchema,
+  subcontextId: pznSlugSchema.optional(),
   useDraft: z.boolean().optional(),
   attributeOverrides: z.record(z.string(), pznRuleValueSchema).optional(),
 }).strict();
@@ -258,6 +260,7 @@ export type PznRuleEvalResult = {
 
 export type PznContentEvalResult = {
   contentId: string;
+  subcontextId?: string;
   title: string;
   headline: string;
   body: string;
@@ -281,6 +284,7 @@ export type PznTsEvaluationResult = {
   customerDisplayName: string;
   personaId?: string;
   contextId: string;
+  subcontextId?: string;
   contextDisplayName: string;
   sourceMode: "published" | "draft_preview";
   publicationVersion: number;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowRight, AtSign, CheckCircle2, Lock, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, XCircle,
+  ArrowRight, AtSign, CheckCircle2, GitMerge, LayoutGrid, Lock, Play, Plus, RefreshCw, ShieldCheck, Sparkles, Trash2, XCircle,
 } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import type {
@@ -14,6 +14,7 @@ import type {
   TestAgentResult,
 } from "../../packages/contracts/custom-agents";
 import type { DomainPackId } from "../../packages/contracts/domain-packs";
+import { AgentDagCanvas } from "./agent-dag-canvas";
 import { AgentIconBadge } from "./agent-icons";
 import { api, toolSetupErrorMessage } from "./api";
 import "./agent-studio.css";
@@ -90,6 +91,7 @@ export function AgentStudio() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [domainFilter, setDomainFilter] = useState<"all" | DomainPackId>("all");
+  const [catalogMode, setCatalogMode] = useState<"cards" | "dag">("cards");
   const [draft, setDraft] = useState<SaveAgentInput | null>(null);
   const [startersText, setStartersText] = useState("");
   const [testPrompt, setTestPrompt] = useState("Summarize my verified portfolio and top sector exposure");
@@ -577,10 +579,20 @@ export function AgentStudio() {
         </section>
       )}
 
-      {/* Saved Agents Catalog Grid */}
+      {/* Saved Agents Catalog Grid / Visual DAG */}
       <section className="agent-section" aria-label="Saved agents catalog">
         <div className="agent-section-head">
-          <h2>Active Saved @Agents ({(view?.agents ?? []).filter((a) => domainFilter === "all" || a.domainId === domainFilter).length})</h2>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+            <h2>Active Saved @Agents ({(view?.agents ?? []).filter((a) => domainFilter === "all" || a.domainId === domainFilter).length})</h2>
+            <div className="agent-view-toggle" role="group" aria-label="Saved agents view mode">
+              <button type="button" aria-pressed={catalogMode === "cards"} className={catalogMode === "cards" ? "is-active" : ""} onClick={() => setCatalogMode("cards")}>
+                <LayoutGrid size={13} aria-hidden="true" /> Cards
+              </button>
+              <button type="button" aria-pressed={catalogMode === "dag"} className={catalogMode === "dag" ? "is-active" : ""} onClick={() => setCatalogMode("dag")}>
+                <GitMerge size={13} aria-hidden="true" /> Visual DAG
+              </button>
+            </div>
+          </div>
           <div className="agent-chip-row" role="tablist" aria-label="Filter agents by domain">
             {([
               { id: "all", label: "All Domains" },
@@ -601,6 +613,31 @@ export function AgentStudio() {
             ))}
           </div>
         </div>
+
+        {catalogMode === "dag" && view ? (
+          <AgentDagCanvas
+            agents={view.agents.filter((a) => domainFilter === "all" || a.domainId === domainFilter)}
+            busy={busy}
+            onToggleDelegation={async (payload, msg) => {
+              setBusy(true);
+              setError("");
+              try {
+                const res = await api.adminAgentSave(payload);
+                setView(res.view);
+                setNotice(msg);
+              } catch (err) {
+                setError(toolSetupErrorMessage(err));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            onEditAgent={(agent) => openEdit(agent)}
+            onTestAgent={(agent) => {
+              openEdit(agent);
+              void handleTest(agent.id, agent.starterPrompts[0] ?? "Summarize verified status");
+            }}
+          />
+        ) : (
 
         <div className="agent-grid">
           {(view?.agents ?? [])
@@ -651,6 +688,7 @@ export function AgentStudio() {
             </article>
           ))}
         </div>
+        )}
       </section>
     </main>
   );

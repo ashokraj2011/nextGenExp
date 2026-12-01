@@ -894,4 +894,20 @@ export const api = {
     ),
   adminAgentTest: (input: import("../../packages/contracts/custom-agents").TestAgentInput) =>
     request<import("../../packages/contracts/custom-agents").TestAgentResult>("/api/admin/agents-test", input),
+  goldenEvals: () =>
+    request<import("../server/golden-eval-store").GoldenEvalView>("/api/admin/golden-evals"),
+  saveGoldenEval: (input: Partial<import("../server/golden-eval-store").GoldenEvalInput> & { name: string }) =>
+    request<{ evalCase: import("../server/golden-eval-store").GoldenEvalCase; cases: import("../server/golden-eval-store").GoldenEvalCase[] }>("/api/admin/golden-evals", input),
+  deleteGoldenEval: (id: string) =>
+    request<{ cases: import("../server/golden-eval-store").GoldenEvalCase[]; view: import("../server/golden-eval-store").GoldenEvalView }>("/api/admin/golden-evals-delete", { id }),
+  runGoldenEvals: (caseId?: string) =>
+    request<{ report: import("../server/golden-eval-store").GoldenEvalRunReport; view: import("../server/golden-eval-store").GoldenEvalView }>("/api/admin/golden-evals-run", caseId ? { caseId } : {}),
+  agentTriggers: () =>
+    request<import("../server/agent-trigger-store").AgentTriggersView>("/api/admin/agent-triggers"),
+  saveAgentTrigger: (input: Partial<import("../server/agent-trigger-store").AgentTriggerInput> & { name: string; kind: "schedule" | "webhook"; agentHandle: string; promptTemplate: string }) =>
+    request<{ trigger: import("../server/agent-trigger-store").AgentTriggerRecord; view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers", input),
+  deleteAgentTrigger: (id: string) =>
+    request<{ view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-delete", { id }),
+  runAgentTrigger: (id: string, payload?: { personaId?: string; summary?: string; payload?: Record<string, unknown> }) =>
+    request<{ run: import("../server/agent-trigger-store").AgentTriggerRunRecord; view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-run", { id, ...payload }),
 };

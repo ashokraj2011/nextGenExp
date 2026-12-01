@@ -519,3 +519,252 @@
 @media (max-width: 720px) {
   .agent-form-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Visual @Agents Delegation DAG Canvas */
+.agent-view-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  gap: 2px;
+}
+
+.agent-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-view-toggle button.is-active {
+  background: var(--teal, #368727);
+  color: #fff;
+}
+
+.dag-shell {
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  display: grid;
+  gap: 14px;
+}
+
+.dag-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.dag-toolbar h2 {
+  margin: 0;
+  font-size: 1rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.dag-toolbar p {
+  margin: 3px 0 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.dag-wire-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dag-wire-btn.is-active {
+  background: var(--teal-pale, #eff7ed);
+  border-color: var(--teal-dark, #1e6f1d);
+  color: var(--teal-dark, #1e6f1d);
+}
+
+.dag-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+
+.dag-svg {
+  display: block;
+  width: 100%;
+  min-width: 820px;
+  height: auto;
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.dag-edge {
+  fill: none;
+  stroke: var(--dag-edge, #3b82f6);
+  stroke-width: 2;
+  opacity: 0.55;
+  transition: opacity 150ms ease, stroke-width 150ms ease;
+}
+
+.dag-edge.is-highlighted {
+  stroke: var(--teal-dark, #1e6f1d);
+  stroke-width: 2.8;
+  opacity: 1;
+}
+
+.dag-node {
+  cursor: pointer;
+}
+
+.dag-node.is-disabled {
+  opacity: 0.5;
+}
+
+.dag-node-box {
+  fill: var(--white);
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+  transition: stroke 140ms ease, stroke-width 140ms ease;
+}
+
+.dag-node:hover .dag-node-box,
+.dag-node.is-selected .dag-node-box {
+  stroke: var(--teal-dark, #1e6f1d);
+  stroke-width: 2.5;
+}
+
+.dag-node.is-wire-source .dag-node-box {
+  stroke: #d97706;
+  stroke-width: 3;
+  stroke-dasharray: 5 3;
+}
+
+.dag-node-handle {
+  font-size: 11px;
+  font-weight: 700;
+  fill: var(--teal-dark, #1e6f1d);
+}
+
+.dag-gov-txt {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.dag-gov-txt.gov-read_only { fill: #2563eb; }
+.dag-gov-txt.gov-governed_write { fill: #b45309; }
+.dag-gov-txt.gov-dual_control { fill: #dc2626; }
+
+.dag-node-name {
+  font-size: 13px;
+  font-weight: 700;
+  fill: var(--ink);
+}
+
+.dag-node-meta {
+  font-size: 10.5px;
+  fill: var(--muted);
+}
+
+.dag-node-hint {
+  font-size: 9.5px;
+  font-weight: 600;
+  fill: var(--soft-ink, var(--muted));
+}
+
+.dag-inspector {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+}
+
+.dag-inspector-main {
+  display: grid;
+  gap: 6px;
+  flex: 1;
+  min-width: 260px;
+}
+
+.dag-inspector-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dag-inspector-main p {
+  margin: 0;
+  font-size: 0.81rem;
+  color: var(--muted);
+}
+
+.dag-inspector-chains {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: center;
+  font-size: 0.77rem;
+}
+
+.dag-inspector-chains > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.dag-chain-label {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.dag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dag-muted { color: var(--muted); }
+
+.dag-inspector-actions {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+[data-theme="dark"] .dag-node-handle { fill: #86efac; }
+[data-theme="dark"] .dag-gov-txt.gov-read_only { fill: #60a5fa; }
+[data-theme="dark"] .dag-gov-txt.gov-governed_write { fill: #fbbf24; }
+[data-theme="dark"] .dag-gov-txt.gov-dual_control { fill: #f87171; }
+[data-theme="dark"] .dag-wire-btn.is-active { color: #86efac; }

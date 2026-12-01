@@ -353,6 +353,7 @@ export function renderContentText(template: string, resolvedAttributes: Record<s
 export function evaluateTreatmentSelector(params: {
   mid: string;
   context: PznContext;
+  subcontextId?: string;
   contents: PznTextContent[];
   rules: PznRule[];
   dictionary: PznDataDictionary;
@@ -361,7 +362,7 @@ export function evaluateTreatmentSelector(params: {
   attributeOverrides?: Record<string, PznRuleValue>;
 }): PznTsEvaluationResult {
   const start = performance.now();
-  const { mid, context, contents, rules, dictionary, sourceMode, publicationVersion, attributeOverrides } = params;
+  const { mid, context, subcontextId, contents, rules, dictionary, sourceMode, publicationVersion, attributeOverrides } = params;
   const { customerDisplayName, personaId, attributes } = resolveAttributesForMid(mid, dictionary, attributeOverrides);
 
   const ruleMap = new Map(rules.map((r) => [r.ruleId, r]));
@@ -386,8 +387,10 @@ export function evaluateTreatmentSelector(params: {
   }
   const contextGatePassed = contextRuleResults.every((r) => r.effectiveAllow);
 
-  // 2. Evaluate each attached content item in priority rank order
-  const sortedAttachments = [...context.attachments].sort((a, b) => a.rank - b.rank);
+  // 2. Evaluate each attached content item in priority rank order (filtered by subcontextId when requested)
+  const sortedAttachments = [...context.attachments]
+    .filter((a) => !subcontextId || !a.subcontextId || a.subcontextId === subcontextId)
+    .sort((a, b) => a.rank - b.rank);
   const eligibleContents: PznContentEvalResult[] = [];
   const filteredOutContents: PznContentEvalResult[] = [];
 
@@ -401,6 +404,7 @@ export function evaluateTreatmentSelector(params: {
     if (item.status === "archived") {
       filteredOutContents.push({
         contentId: item.contentId,
+        ...(attachment.subcontextId ? { subcontextId: attachment.subcontextId } : {}),
         title: item.title,
         headline: renderedHeadline,
         body: item.body,
@@ -424,6 +428,7 @@ export function evaluateTreatmentSelector(params: {
       const failedCtxRules = contextRuleResults.filter((r) => !r.effectiveAllow).map((r) => r.ruleId);
       filteredOutContents.push({
         contentId: item.contentId,
+        ...(attachment.subcontextId ? { subcontextId: attachment.subcontextId } : {}),
         title: item.title,
         headline: renderedHeadline,
         body: item.body,
@@ -450,6 +455,7 @@ export function evaluateTreatmentSelector(params: {
     if (attachedResults.length === 0) {
       eligibleContents.push({
         contentId: item.contentId,
+        ...(attachment.subcontextId ? { subcontextId: attachment.subcontextId } : {}),
         title: item.title,
         headline: renderedHeadline,
         body: item.body,
@@ -479,6 +485,7 @@ export function evaluateTreatmentSelector(params: {
     if (passed) {
       eligibleContents.push({
         contentId: item.contentId,
+        ...(attachment.subcontextId ? { subcontextId: attachment.subcontextId } : {}),
         title: item.title,
         headline: renderedHeadline,
         body: item.body,
@@ -498,6 +505,7 @@ export function evaluateTreatmentSelector(params: {
     } else {
       filteredOutContents.push({
         contentId: item.contentId,
+        ...(attachment.subcontextId ? { subcontextId: attachment.subcontextId } : {}),
         title: item.title,
         headline: renderedHeadline,
         body: item.body,
@@ -534,6 +542,7 @@ export function evaluateTreatmentSelector(params: {
     customerDisplayName,
     personaId,
     contextId: context.contextId,
+    ...(subcontextId ? { subcontextId } : {}),
     contextDisplayName: recommendationContextLabel(context.contextId, context.displayName),
     sourceMode,
     publicationVersion,

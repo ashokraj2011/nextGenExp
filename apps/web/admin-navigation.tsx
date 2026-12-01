@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ComponentType } from "react";
 import {
   Activity, AtSign, Blocks, BookOpenText, Briefcase, ChevronDown, Code2, Cpu, Database, FileText, GitBranch,
-  GitMerge, HardDrive, Landmark, Layers, MessageSquare, PanelsTopLeft, Plug, Search, Settings2, Shield,
+  GitMerge, HardDrive, Landmark, Layers, MessageSquare, PanelsTopLeft, Plug, Radio, Search, Settings2, Shield,
   TerminalSquare, UsersRound, X,
 } from "lucide-react";
 import { adminPaths, approvalChatHref } from "../../packages/contracts/admin-paths";
@@ -41,6 +41,7 @@ const adminSections: readonly NavSection[] = [
     items: [
       { label: "Tool Onboarding", path: adminPaths.onboarding, Icon: Plug, keywords: "rest api postgres dynamodb snowflake salesforce 360 segment cdp adobe aem mcp connector oauth" },
       { label: "Saved @Agents", path: adminPaths.agents, Icon: AtSign, keywords: "agent mention specialist custom prompt tools rbac @handle" },
+      { label: "Triggers & Schedules", path: adminPaths.triggers, Icon: Radio, keywords: "proactive webhook cron schedule autonomous agent alert digest" },
       { label: "Tool setup", path: adminPaths.tools, Icon: Settings2, keywords: "connectors workflows mcp ccre" },
       { label: "Data Models", path: adminPaths.dataModels, Icon: Database, keywords: "smass vdm schema virtual" },
       { label: "sphoton UI Studio", path: adminPaths.builder, Icon: PanelsTopLeft, keywords: "widgets cards layout composer" },

@@ -104,6 +104,10 @@ import { addCcreRule, previewTreatmentSelector, toolSetupTag, toolSetupView, val
 import type { TradeStore } from "../trade-store";
 import { generateBoundUiLayoutWithLlm } from "../ui-layout-generator";
 import { figmaMcpProbeSchema, importDesignToSphoton, probeFigmaMcpServer, sphotonDesignImportSchema } from "../figma-mcp-import";
+import { goldenEvalInputSchema, goldenEvalRunRequestSchema, type GoldenEvalStore } from "../golden-eval-store";
+import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerStore } from "../agent-trigger-store";
+import type { SelfServicePznStore } from "../self-service-pzn-store";
+import type { ProactiveEventStore } from "../proactive-engine";
 import { previewUiLayout, recordViewOptions, uiTargetOptions, validateUiDesign } from "../ui-layouts";
 import {
   customDomainRelationDeleteSchema,
@@ -228,6 +232,10 @@ export interface AdminStudioRouteDeps {
   sphotonCatalog: SphotonCatalogService;
   toolOnboarding?: ToolOnboardingService;
   customAgents?: CustomAgentService;
+  selfServicePzn?: SelfServicePznStore;
+  proactiveStore?: ProactiveEventStore;
+  goldenEvals?: GoldenEvalStore;
+  agentTriggers?: AgentTriggerStore;
   now: () => number;
   json: (res: ServerResponse, data: unknown, status?: number) => void;
   body: <S extends z.ZodTypeAny>(req: IncomingMessage, schema: S, limit?: number) => Promise<z.output<S>>;
@@ -246,7 +254,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
     approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
-    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, now, json, body,
+    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
   } = deps;
@@ -1233,6 +1241,60 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       latencyMs: outcome.latencyMs,
     });
     return true;
+  }
+  if (id === "golden-evals" && method === "GET" && goldenEvals) {
+    requireOperator();
+    json(res, goldenEvals.view());
+    return true;
+  }
+  if (id === "golden-evals" && method === "POST" && goldenEvals) {
+    requireOperator();
+    const input = await body(req, goldenEvalInputSchema, 32 * 1024);
+    json(res, goldenEvals.upsert(input));
+    return true;
+  }
+  if (id === "golden-evals-delete" && method === "POST" && goldenEvals) {
+    requireOperator();
+    const { id: caseId } = await body(req, z.object({ id: z.string().trim().min(1).max(64) }).strict(), 4 * 1024);
+    json(res, { cases: goldenEvals.remove(caseId), view: goldenEvals.view() });
+    return true;
+  }
+  if (id === "golden-evals-run" && method === "POST" && goldenEvals) {
+    requireOperator();
+    const input = await body(req, goldenEvalRunRequestSchema, 4 * 1024).catch(() => ({ caseId: undefined }));
+    json(res, await goldenEvals.runSuite({ selfServicePzn, customAgents }, input.caseId));
+    return true;
+  }
+  if (id === "agent-triggers" && method === "GET" && agentTriggers) {
+    requireOperator();
+    json(res, agentTriggers.view());
+    return true;
+  }
+  if (id === "agent-triggers" && method === "POST" && agentTriggers) {
+    requireOperator();
+    const input = await body(req, agentTriggerInputSchema, 32 * 1024);
+    json(res, agentTriggers.upsert(input));
+    return true;
+  }
+  if (id === "agent-triggers-delete" && method === "POST" && agentTriggers) {
+    requireOperator();
+    const { id: triggerId } = await body(req, z.object({ id: z.string().trim().min(1).max(64) }).strict(), 4 * 1024);
+    json(res, { view: agentTriggers.remove(triggerId) });
+    return true;
+  }
+  if (id === "agent-triggers-run" && method === "POST" && agentTriggers) {
+    requireOperator();
+    const { id: triggerId, ...payload } = await body(
+      req,
+      triggerWebhookBodySchema.extend({ id: z.string().trim().min(1).max(80) }).strict(),
+      32 * 1024,
+    );
+    try {
+      json(res, await agentTriggers.fireTrigger(triggerId, { customAgents, proactiveStore }, payload));
+      return true;
+    } catch (err) {
+      throw new ApiError(404, "trigger_not_found", err instanceof Error ? err.message : "Trigger not found.");
+    }
   }
   if (id === "system-copilot" && method === "POST") {
     const { message } = await body(req, systemCopilotRequestSchema, 16 * 1024);
