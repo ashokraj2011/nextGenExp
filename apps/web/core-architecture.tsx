@@ -259,12 +259,12 @@ const CROSS_INDUSTRY_EXAMPLES = [
     sphoton: "Playable Edge p95 Latency vs. 200ms SLO chart + live incident card on resolution",
   },
   {
-    industry: "Sales & Revenue Operations",
+    industry: "Recommendation Platform (Design Time)",
     accent: "cobalt",
-    tools: "CRM 360 · CDP Audience Traits · Deal Desk Pipeline",
-    smass: "Account & Pipeline VDM (weighted ARR, win probability, discount tier)",
-    sfield: "@crm-advisor → @sql-analyst handoff + VP Finance discount approval workflow",
-    sphoton: "Playable Cumulative ARR vs. Quota chart + live deal card syncing stage changes",
+    tools: "Rules API · Context & Subcontext Store · Content Catalog · Treatment Map & Simulator",
+    smass: "Authoring VDM unifying Contexts, Subcontexts, Content items, Rules & Treatment Map (context/content ↔ rule mappings)",
+    sfield: "Governed creation of rules, contexts, contents & subcontext/content-to-rule mappings + live test execution & HITL publish",
+    sphoton: "Interactive Treatment Map builder (list of context/content ↔ rule mappings), rule authoring forms & live test simulator",
   },
   {
     industry: "Any New Vertical (Zero-Code)",
@@ -654,19 +654,19 @@ export function CoreArchitecture() {
                   <dl>
                     <div>
                       <dt>Tools</dt>
-                      <dd>{ex.tools}</dd>
+                      <dd><FormattedText text={ex.tools} /></dd>
                     </div>
                     <div>
                       <dt>smass</dt>
-                      <dd>{ex.smass}</dd>
+                      <dd><FormattedText text={ex.smass} /></dd>
                     </div>
                     <div>
                       <dt>sfield</dt>
-                      <dd>{ex.sfield}</dd>
+                      <dd><FormattedText text={ex.sfield} /></dd>
                     </div>
                     <div>
                       <dt>sphoton</dt>
-                      <dd>{ex.sphoton}</dd>
+                      <dd><FormattedText text={ex.sphoton} /></dd>
                     </div>
                   </dl>
                 </article>
