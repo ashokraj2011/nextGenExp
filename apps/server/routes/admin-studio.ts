@@ -725,6 +725,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
         recommendationRegistry,
         sphotonCatalog.effectiveRuleGlossary("wealth"),
         (personaId, keys) => sphotonCatalog.evaluateSmassCcreAttributes("wealth", personaId, keys),
+        store.toolSetup("wealth").tsConfig?.remoteEndpoint,
       ),
     );
     return true;

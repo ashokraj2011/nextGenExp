@@ -5,7 +5,7 @@ import { pendingActionsContext, type WorkspaceActionLog, type WorkspacePendingAc
 import { makeId } from "../../packages/experience/compile";
 import { lookupContent } from "../../packages/experience/content";
 import type { PortfolioSnapshotProvider } from "../../packages/portfolio-snapshot";
-import { adapterFromRecommendationProvider, createTreatmentSelectorRecommendationProvider, TreatmentSelectorTimeout, type TreatmentSelectionResult } from "../../packages/ts-adapter";
+import { adapterFromRecommendationProvider, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, TreatmentSelectorTimeout, type TreatmentSelectionResult } from "../../packages/ts-adapter";
 import { RecommendationProviderRegistry } from "../../packages/recommendations";
 import { nextStepRecommendation } from "./funding-offer";
 import { ApiError, type Store } from "./store";
@@ -20,13 +20,18 @@ export async function readWorkspacePendingActions(
   if (!setup.enabled.selection) throw new ApiError(503, "selection_disabled", "Pending actions are unavailable.");
   const provider = recommendationRegistry.primaryEligibilityProvider("wealth");
   if (!provider) return [];
-  const adapter = adapterFromRecommendationProvider(provider, {
+  const adapterCtx = {
     state: { scenarioId: host.defaultScenarioId, ordinal: 1 },
     overrides: setup.treatmentOverrides,
     ccreRules: setup.ccreRules,
     portfolios,
     funding: store.axe.fundingFact({ principalId, personaId }),
-  });
+    suppressOnEvents: setup.tsConfig?.suppressOnEvents,
+  };
+  const configuredRemote = setup.tsConfig?.remoteEndpoint?.trim();
+  const adapter = configuredRemote && /^https?:\/\//i.test(configuredRemote)
+    ? createRemoteTsAdapterFactory({ endpoint: configuredRemote })(adapterCtx)
+    : adapterFromRecommendationProvider(provider, adapterCtx);
   const request = { mid: syntheticMid, context: pendingActionsContext } as const;
   const log = { id: makeId("pending"), personaId, createdAt: now, request };
   const record = (entry: WorkspaceActionLog) => {

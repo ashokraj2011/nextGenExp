@@ -12,7 +12,7 @@ import { contentCatalog } from "../../packages/experience/content";
 import { builtInContentById, getEffectiveContentEntries } from "../../packages/experience-registry/registry";
 import type { PortfolioSnapshotProvider } from "../../packages/portfolio-snapshot";
 import { mockRuleGlossary } from "../../packages/rule-glossary";
-import { adapterFromRecommendationProvider, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, type FundingFact, scenariosById, treatmentContexts, TreatmentSelectorTimeout, tsFixtures } from "../../packages/ts-adapter";
+import { adapterFromRecommendationProvider, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, type FundingFact, scenariosById, treatmentContexts, TreatmentSelectorTimeout, tsFixtures } from "../../packages/ts-adapter";
 import { RecommendationProviderRegistry } from "../../packages/recommendations";
 import { ApiError } from "./store";
 
@@ -104,6 +104,7 @@ export async function previewTreatmentSelector(
   recommendationRegistry: RecommendationProviderRegistry = new RecommendationProviderRegistry([createTreatmentSelectorRecommendationProvider()]),
   glossary: RuleGlossary = mockRuleGlossary,
   extraAttributeResolver?: (personaId: string, requestedKeys: readonly string[]) => Promise<Record<string, string | number | boolean>>,
+  remoteEndpoint?: string,
 ): Promise<TreatmentPreview> {
   const { scenarioId, contextId, personaId, ordinal, enabled, output, ccreRules = [] } = input;
   validateMock(scenarioId, contextId, output);
@@ -119,14 +120,18 @@ export async function previewTreatmentSelector(
   const provider = recommendationRegistry.primaryEligibilityProvider("wealth");
   if (!provider) return { status: "disabled" };
   const source = output ? "override" : "fixture";
-  const adapter = adapterFromRecommendationProvider(provider, {
+  const adapterCtx = {
     state: { scenarioId, ordinal },
     overrides: output ? [{ scenarioId, contextId, output }] : [],
     ccreRules,
     portfolios,
     funding,
     extraAttributeResolver,
-  });
+  };
+  const trimmedRemote = remoteEndpoint?.trim();
+  const adapter = trimmedRemote && /^https?:\/\//i.test(trimmedRemote)
+    ? createRemoteTsAdapterFactory({ endpoint: trimmedRemote })(adapterCtx)
+    : adapterFromRecommendationProvider(provider, adapterCtx);
   try {
     const { contentIds, ccre, recommendations, actionMatches } = await adapter.selectEligibleContent({ mid: persona.syntheticMid, context: contextId });
     const workflows = recommendations.recommendations.filter((item) => item.kind === "workflow");
