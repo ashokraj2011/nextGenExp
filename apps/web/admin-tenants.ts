@@ -26,7 +26,7 @@ import { adminPaths, approvalChatHref } from "../../packages/contracts/admin-pat
 
 export type NavIcon = typeof Settings2;
 
-export type AdminTenantId = "general" | "brokerage" | "recommendations";
+export type AdminTenantId = "brokerage" | "recommendations";
 
 export interface AdminHubTab {
   id: string;
@@ -54,109 +54,106 @@ export interface AdminTenant {
   tagline: string;
   badge: string;
   defaultPath: string;
+  liveAppHref: string;
+  liveAppLabel: string;
   Icon: NavIcon;
   hubs: readonly AdminHub[];
 }
 
+const REC_Q = "?tenant=recommendations";
+
+export function withThreadParam(href: string, thread?: string): string {
+  if (!thread) return href;
+  const pathname = href.split("?")[0];
+  if (pathname !== adminPaths.logs && pathname !== adminPaths.inspector) return href;
+  const sep = href.includes("?") ? "&" : "?";
+  return `${href}${sep}thread=${encodeURIComponent(thread)}`;
+}
+
+/**
+ * Pure 2-Tenant Mutually Exclusive Admin Taxonomy:
+ * - Tenant 1: Brokerage (Core CEP · Customer 360 · smass · sfield · sphoton · Own Observe & Settings)
+ * - Tenant 2: Recommendation Self-Service (PZN / TS · Chat-First Rules, Contexts, Content, Resolver · Own Observe & Settings)
+ */
 export const ADMIN_TENANTS: readonly AdminTenant[] = [
-  {
-    id: "general",
-    label: "General Configuration",
-    shortLabel: "General",
-    tagline: "Platform Architecture · Security · Observe & Evals",
-    badge: "Tenant 1 · Platform",
-    defaultPath: adminPaths.architecture,
-    Icon: Shield,
-    hubs: [
-      {
-        id: "platform-security",
-        tenantId: "general",
-        label: "Platform & Security",
-        description: "Core architecture, model gateway, identity & vault, and system config.",
-        defaultPath: adminPaths.architecture,
-        Icon: Layers,
-        tabs: [
-          { id: "architecture", label: "Core Architecture", path: adminPaths.architecture, Icon: Layers, keywords: "sfield sphoton smass blueprint stack diagram" },
-          { id: "gateway", label: "Model Gateway", path: adminPaths.gateway, Icon: Cpu, keywords: "llm openai copilot provider model" },
-          { id: "identity", label: "Identity & Vault", path: adminPaths.identity, Icon: Shield, keywords: "sso ciam rbac secrets oauth vault" },
-          { id: "system", label: "System Config", path: adminPaths.system, Icon: HardDrive, keywords: "copilot chat revisions rollback bundle" },
-        ],
-      },
-      {
-        id: "observe-evals",
-        tenantId: "general",
-        label: "Observe & Evals",
-        description: "Turn trace replay, golden evals, payload inspector, sfield Studio, and operator chat.",
-        defaultPath: adminPaths.logs,
-        Icon: FileText,
-        tabs: [
-          { id: "logs", label: "Logs & Golden Evals", path: adminPaths.logs, Icon: FileText, keywords: "audit evals telemetry replay pii" },
-          { id: "inspector", label: "Inspector", path: adminPaths.inspector, Icon: Code2, keywords: "payload trace debug raw" },
-          { id: "sfield-studio", label: "sfield Studio", path: adminPaths.sfieldStudio, Icon: TerminalSquare, keywords: "runtime runs tools studio" },
-          { id: "admin-chat", label: "Admin Chat", path: adminPaths.chat, Icon: MessageSquare, keywords: "test playground operator chat" },
-        ],
-      },
-    ],
-  },
   {
     id: "brokerage",
     label: "Brokerage",
     shortLabel: "Brokerage",
     tagline: "Core CEP · Tools · smass · Workflows · sphoton UI",
-    badge: "Tenant 2 · Core CEP",
+    badge: "Tenant 1 · Core CEP",
     defaultPath: adminPaths.tools,
+    liveAppHref: "/chat",
+    liveAppLabel: "Brokerage chat",
     Icon: Landmark,
     hubs: [
       {
         id: "tools-data",
         tenantId: "brokerage",
         label: "Tools & Data",
-        description: "Recommendation & resolution provider pack, tool onboarding, smass Data Models, and lineage.",
+        description: "Provider packs, connector onboarding, smass virtual data models, and UX-to-Tool lineage.",
         defaultPath: adminPaths.tools,
         Icon: Database,
         tabs: [
-          { id: "tool-setup", label: "Tools & Providers", path: adminPaths.tools, Icon: Settings2, keywords: "connectors ts provider resolver mcp ccre" },
-          { id: "onboarding", label: "Tool Onboarding", path: adminPaths.onboarding, Icon: Plug, keywords: "rest api postgres snowflake salesforce segment aem oauth" },
-          { id: "data-models", label: "Data Models (smass)", path: adminPaths.dataModels, Icon: Database, keywords: "smass vdm schema virtual model" },
-          { id: "lineage", label: "UX → Model → Tools", path: adminPaths.lineage, Icon: GitMerge, keywords: "lineage select update mutability" },
+          { id: "tools", label: "Tools & Providers", path: adminPaths.tools, Icon: Settings2, keywords: "setup ts pack providers ccre funding brokerage" },
+          { id: "onboarding", label: "Tool Onboarding", path: adminPaths.onboarding, Icon: Plug, keywords: "connectors rest sql postgres salesforce segment aem mcp" },
+          { id: "data-models", label: "Data Models (smass)", path: adminPaths.dataModels, Icon: Database, keywords: "smass er modeler virtual tables schema aggregates" },
+          { id: "lineage", label: "UX → Model → Tools", path: adminPaths.lineage, Icon: GitMerge, keywords: "lineage select update mutability contract drift" },
         ],
       },
       {
         id: "agents-workflows",
         tenantId: "brokerage",
         label: "Agents & Workflows",
-        description: "Chat-first sfield Workflow Studio (JSON Grammar + smass ETL), Saved @Agents, and Proactive Triggers.",
+        description: "Workflow Studio (sfield.workflow.v1), saved @Agents, and proactive triggers.",
         defaultPath: adminPaths.workflows,
         Icon: Workflow,
         tabs: [
-          { id: "workflows", label: "Workflow Studio", path: adminPaths.workflows, Icon: Workflow, keywords: "sfield workflow etl pipeline smass hitl dag grammar" },
-          { id: "agents", label: "Saved @Agents", path: adminPaths.agents, Icon: AtSign, keywords: "agent mention specialist custom prompt rbac" },
-          { id: "triggers", label: "Triggers & Schedules", path: adminPaths.triggers, Icon: Radio, keywords: "proactive webhook cron schedule alert" },
+          { id: "workflows", label: "Workflow Studio", path: adminPaths.workflows, Icon: Workflow, keywords: "workflow copilot grammar pipeline nodes steps" },
+          { id: "agents", label: "Saved @Agents", path: adminPaths.agents, Icon: AtSign, keywords: "mention agent persona specialist routing" },
+          { id: "triggers", label: "Triggers & Schedules", path: adminPaths.triggers, Icon: Radio, keywords: "cron proactive events webhooks schedules" },
         ],
       },
       {
-        id: "experience-ui",
+        id: "experience-customers",
         tenantId: "brokerage",
-        label: "Experience & UI",
-        description: "sphoton UI Studio (Figma MCP & screenshots) and host portal Embed SDK.",
+        label: "Experience & Customers",
+        description: "sphoton UI Builder, Embed SDK, Customer 360 profiles, intents, and HITL approvals.",
         defaultPath: adminPaths.builder,
         Icon: PanelsTopLeft,
         tabs: [
-          { id: "ui-studio", label: "sphoton UI Studio", path: adminPaths.builder, Icon: PanelsTopLeft, keywords: "widgets cards layout figma screenshot composer" },
-          { id: "embed", label: "Embed SDK", path: adminPaths.embed, Icon: Blocks, keywords: "iframe sdk portal host embed" },
-        ],
-      },
-      {
-        id: "customers-governance",
-        tenantId: "brokerage",
-        label: "Customers & Governance",
-        description: "Customer 360 profiles, Brokerage intents catalog, and HITL approvals queue.",
-        defaultPath: adminPaths.customers,
-        Icon: UsersRound,
-        tabs: [
+          { id: "builder", label: "sphoton UI Studio", path: adminPaths.builder, Icon: PanelsTopLeft, keywords: "sphoton ui builder a2ui cards layouts design" },
+          { id: "embed", label: "Embed SDK", path: adminPaths.embed, Icon: Code2, keywords: "embed iframe drawer widget launcher sdk" },
           { id: "customers", label: "Customer 360", path: adminPaths.customers, Icon: UsersRound, keywords: "profiles personas accounts brokerage" },
           { id: "intents", label: "Intents & Catalog", path: adminPaths.intents, Icon: GitBranch, keywords: "intents catalog actions flows" },
           { id: "approvals", label: "Approvals Queue", path: approvalChatHref(), Icon: FileText, keywords: "hitl review pending approval queue" },
+        ],
+      },
+      {
+        id: "brokerage-observe",
+        tenantId: "brokerage",
+        label: "Observe & Evals",
+        description: "Turn trace replay, golden evals, payload inspector, sfield Studio, and operator chat.",
+        defaultPath: adminPaths.logs,
+        Icon: FileText,
+        tabs: [
+          { id: "logs", label: "Logs & Golden Evals", path: adminPaths.logs, Icon: FileText, keywords: "logs audit traces golden evals replay" },
+          { id: "inspector", label: "Inspector", path: adminPaths.inspector, Icon: TerminalSquare, keywords: "inspector raw json turn payloads" },
+          { id: "sfield", label: "sfield Studio", path: adminPaths.sfieldStudio, Icon: Blocks, keywords: "sfield studio runtime contracts" },
+          { id: "admin-chat", label: "Admin Chat", path: adminPaths.chat, Icon: MessageSquare, keywords: "operator chat copilot" },
+        ],
+      },
+      {
+        id: "brokerage-settings",
+        tenantId: "brokerage",
+        label: "Settings & Security",
+        description: "Model gateway, workforce SSO / customer CIAM, vault secrets, and system config revisions.",
+        defaultPath: adminPaths.gateway,
+        Icon: Shield,
+        tabs: [
+          { id: "gateway", label: "Model Gateway", path: adminPaths.gateway, Icon: Cpu, keywords: "llm openai copilot provider model" },
+          { id: "identity", label: "Identity & Vault", path: adminPaths.identity, Icon: Shield, keywords: "sso ciam rbac secrets oauth vault" },
+          { id: "system", label: "System Config", path: adminPaths.system, Icon: HardDrive, keywords: "copilot chat revisions rollback bundle" },
         ],
       },
     ],
@@ -166,8 +163,10 @@ export const ADMIN_TENANTS: readonly AdminTenant[] = [
     label: "Recommendation Self-Service",
     shortLabel: "PZN / TS",
     tagline: "Chat-First TS Rules · Contexts · Content · Treatment Resolver",
-    badge: "Tenant 3 · PZN / TS",
+    badge: "Tenant 2 · PZN / TS",
     defaultPath: adminPaths.recommendations,
+    liveAppHref: "/recommendations",
+    liveAppLabel: "PZN Chat",
     Icon: Sparkles,
     hubs: [
       {
@@ -182,6 +181,20 @@ export const ADMIN_TENANTS: readonly AdminTenant[] = [
           { id: "pzn-workspace", label: "Full-Page PZN Chat ↗", path: "/recommendations", Icon: SlidersHorizontal, keywords: "recommendations standalone chat workspace", external: true },
         ],
       },
+      {
+        id: "pzn-observe-settings",
+        tenantId: "recommendations",
+        label: "Observe & Settings",
+        description: "Scoped trace logs, LLM model gateway, SSO/Vault credentials, and sfield contracts for PZN / TS.",
+        defaultPath: `${adminPaths.logs}${REC_Q}`,
+        Icon: Shield,
+        tabs: [
+          { id: "pzn-logs", label: "Logs & Trace", path: `${adminPaths.logs}${REC_Q}`, Icon: FileText, keywords: "pzn ts logs trace audit evals" },
+          { id: "pzn-gateway", label: "Model Gateway", path: `${adminPaths.gateway}${REC_Q}`, Icon: Cpu, keywords: "pzn llm model gateway" },
+          { id: "pzn-identity", label: "Identity & Vault", path: `${adminPaths.identity}${REC_Q}`, Icon: Shield, keywords: "pzn sso rbac vault secrets" },
+          { id: "pzn-sfield", label: "sfield Studio", path: `${adminPaths.sfieldStudio}${REC_Q}`, Icon: Blocks, keywords: "pzn sfield studio runtime tools" },
+        ],
+      },
     ],
   },
 ] as const;
@@ -190,23 +203,33 @@ export function resolveAdminLocation(pathname: string, search: string): {
   tenant: AdminTenant;
   hub: AdminHub;
   tab: AdminHubTab;
+  isStandaloneDoc: boolean;
 } {
-  const isApprovalReview = pathname === adminPaths.chat && new URLSearchParams(search).has("review");
+  const params = new URLSearchParams(search);
+  const explicitTenant = params.get("tenant") === "recommendations" ? "recommendations" : null;
+  const isApprovalReview = pathname === adminPaths.chat && params.has("review");
+  const isStandaloneDoc = pathname === adminPaths.help || pathname === adminPaths.architecture;
 
-  for (const tenant of ADMIN_TENANTS) {
+  const orderedTenants = explicitTenant
+    ? [...ADMIN_TENANTS].sort((a, b) => (a.id === explicitTenant ? -1 : b.id === explicitTenant ? 1 : 0))
+    : ADMIN_TENANTS;
+
+  for (const tenant of orderedTenants) {
     for (const hub of tenant.hubs) {
       for (const tab of hub.tabs) {
         const tabPathname = tab.path.split("?")[0];
         if (isApprovalReview && tab.id === "approvals") {
-          return { tenant, hub, tab };
+          return { tenant, hub, tab, isStandaloneDoc: false };
         }
-        if (!isApprovalReview && tabPathname === pathname && !tab.path.includes("?")) {
-          return { tenant, hub, tab };
+        if (!isApprovalReview && tabPathname === pathname) {
+          if (tab.path.includes("?review=")) continue;
+          if (explicitTenant && tenant.id !== explicitTenant) continue;
+          return { tenant, hub, tab, isStandaloneDoc: false };
         }
       }
     }
   }
-  // Default fallback (e.g. /admin/help) -> General Configuration
-  const general = ADMIN_TENANTS[0]!;
-  return { tenant: general, hub: general.hubs[0]!, tab: general.hubs[0]!.tabs[0]! };
+
+  const brokerage = ADMIN_TENANTS[0]!;
+  return { tenant: brokerage, hub: brokerage.hubs[0]!, tab: brokerage.hubs[0]!.tabs[0]!, isStandaloneDoc };
 }

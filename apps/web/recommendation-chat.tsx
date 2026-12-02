@@ -578,7 +578,7 @@ export function RecommendationChatExperience({
           {messages.length === 0 ? (
             <div className="pzn-chat-welcome">
               <div className="pzn-chat-welcome-badge">
-                <Sparkles size={14} /> Tenant 3 · Chat-First Recommendation Self-Service
+                <Sparkles size={14} /> Tenant 2 · Chat-First Recommendation Self-Service
               </div>
               <h2>Author Contexts, Enriched Content, TS Rules &amp; Treatment Resolver — all by chat.</h2>
               <p>

@@ -3,6 +3,7 @@ import {
   BookOpenText,
   Code2,
   Landmark,
+  Layers,
   Search,
   Sparkles,
   X,
@@ -11,6 +12,7 @@ import { adminPaths } from "../../packages/contracts/admin-paths";
 import {
   ADMIN_TENANTS,
   resolveAdminLocation,
+  withThreadParam,
   type AdminTenant,
   type NavIcon,
 } from "./admin-tenants";
@@ -30,7 +32,8 @@ const liveWorkspaces: readonly { label: string; shortLabel: string; path: string
 ];
 
 const docDestinations: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
-  { label: "System Guide", shortLabel: "System Guide", path: adminPaths.help, Icon: BookOpenText },
+  { label: "Core Architecture", shortLabel: "Arch", path: adminPaths.architecture, Icon: Layers },
+  { label: "System Guide", shortLabel: "Guide", path: adminPaths.help, Icon: BookOpenText },
   { label: "Developer docs", shortLabel: "Docs", path: developerGuideHref(), Icon: Code2 },
 ];
 
@@ -40,7 +43,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
   const [selectedTenantId, setSelectedTenantId] = useState<AdminTenant["id"]>(resolved.tenant.id);
 
   const activeTenant = ADMIN_TENANTS.find((t) => t.id === selectedTenantId) ?? resolved.tenant;
-  const isHelpPage = location.pathname === adminPaths.help;
+  const isStandaloneDoc = resolved.isStandaloneDoc;
 
   const normalizedQuery = query.trim().toLowerCase();
   const filtering = !collapsed && normalizedQuery.length > 0;
@@ -67,12 +70,11 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
     return results;
   }, [filtering, normalizedQuery]);
 
-  const hrefFor = (path: string) =>
-    path === adminPaths.logs || path === adminPaths.inspector ? diagnosticHref(path, thread) : path;
+  const hrefFor = (path: string) => withThreadParam(path, thread);
 
   return (
     <nav className="admin-navigation" aria-label="Administration">
-      {/* Strict 3-Tenant Switcher */}
+      {/* Strict 2-Tenant Mutually Exclusive Switcher */}
       {!collapsed && (
         <div className="admin-tenant-switcher" role="tablist" aria-label="Select tenant domain">
           {ADMIN_TENANTS.map((tenant) => {
@@ -152,9 +154,9 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
           )
         ) : collapsed ? (
           <div className="admin-nav-group-items">
-            {ADMIN_TENANTS.flatMap((t) => t.hubs).map((hub) => {
+            {activeTenant.hubs.map((hub) => {
               const Icon = hub.Icon;
-              const isCurrentHub = !isHelpPage && resolved.hub.id === hub.id;
+              const isCurrentHub = !isStandaloneDoc && resolved.hub.id === hub.id;
               return (
                 <a
                   key={hub.id}
@@ -175,7 +177,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
             <div className="admin-nav-section-title">{activeTenant.shortLabel} Hubs</div>
             {activeTenant.hubs.map((hub) => {
               const Icon = hub.Icon;
-              const isCurrentHub = !isHelpPage && resolved.hub.id === hub.id;
+              const isCurrentHub = !isStandaloneDoc && resolved.hub.id === hub.id;
               return (
                 <a
                   key={hub.id}
@@ -212,7 +214,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
                   key={path}
                   className="rail-link admin-nav-link"
                   href={path}
-                  aria-current={isHelpPage && path === adminPaths.help ? "page" : undefined}
+                  aria-current={location.pathname === path ? "page" : undefined}
                   aria-label={label}
                   title={label}
                 >
@@ -238,7 +240,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
                     key={path}
                     className="admin-doc-link"
                     href={path}
-                    aria-current={isHelpPage && path === adminPaths.help ? "page" : undefined}
+                    aria-current={location.pathname === path ? "page" : undefined}
                     aria-label={label}
                     title={label}
                   >

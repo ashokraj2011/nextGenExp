@@ -251,7 +251,7 @@ export function KnowledgeBasePanel() {
                 <span>Domain</span>
                 <select value={draft.domain} onChange={(e) => setDraft({ ...draft, domain: e.target.value as KnowledgeDocument["domain"] })}>
                   <option value="wealth">Brokerage</option>
-                  <option value="general">General Configuration</option>
+                  <option value="general">Shared</option>
                 </select>
               </label>
               <label>

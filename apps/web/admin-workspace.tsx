@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { ArrowLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import { AdminNavigation } from "./admin-navigation";
-import { resolveAdminLocation } from "./admin-tenants";
+import { resolveAdminLocation, withThreadParam } from "./admin-tenants";
 import { LabMark } from "./lab-mark";
 import { ThemeToggle } from "./theme";
 import "./admin.css";
@@ -44,7 +44,8 @@ export function AdminWorkspace() {
   const [thread, setThread] = useState(() => new URLSearchParams(location.search).get("thread") ?? "");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
   const resolved = resolveAdminLocation(path, location.search);
-  const isHelpPage = path === adminPaths.help;
+  const isStandaloneDoc = resolved.isStandaloneDoc;
+  const standaloneCrumb = path === adminPaths.architecture ? "Core Architecture" : "System Guide";
 
   useEffect(() => {
     try {
@@ -104,26 +105,21 @@ export function AdminWorkspace() {
             {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </button>
           <span className="admin-topbar-tenant-pill">{resolved.tenant.label}</span>
-          {!isHelpPage && (
-            <span className="admin-topbar-crumb">/ {resolved.hub.label}</span>
-          )}
+          <span className="admin-topbar-crumb">/ {isStandaloneDoc ? standaloneCrumb : resolved.hub.label}</span>
         </div>
         <div className="admin-topbar-right">
           <ThemeToggle />
-          <a className="workspace-back" href="/chat"><ArrowLeft size={16} aria-hidden="true" />Brokerage chat</a>
+          <a className="workspace-back" href={resolved.tenant.liveAppHref}><ArrowLeft size={16} aria-hidden="true" />{resolved.tenant.liveAppLabel}</a>
         </div>
       </header>
 
       {/* Consolidated Hub Sub-Tab Strip */}
-      {!isHelpPage && resolved.hub.tabs.length > 1 && (
+      {!isStandaloneDoc && resolved.hub.tabs.length > 1 && (
         <nav className="admin-hub-tabbar" aria-label={`${resolved.hub.label} views`}>
           {resolved.hub.tabs.map((tab) => {
             const Icon = tab.Icon;
             const isActive = resolved.tab.id === tab.id;
-            const href =
-              (tab.path === adminPaths.logs || tab.path === adminPaths.inspector) && thread
-                ? `${tab.path}?thread=${encodeURIComponent(thread)}`
-                : tab.path;
+            const href = withThreadParam(tab.path, thread);
             return (
               <a
                 key={tab.id}
