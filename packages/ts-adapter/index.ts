@@ -93,11 +93,15 @@ export interface TsAdapter {
 const tsOutcomeLedger: TreatmentOutcomeResult[] = [];
 const SUPPRESSING_EVENTS = new Set(["dismissed", "workflow_completed"]);
 
-export function recordTsOutcome(event: TreatmentOutcomeEvent): TreatmentOutcomeResult {
+export function recordTsOutcome(
+  event: TreatmentOutcomeEvent,
+  suppressOnEvents?: readonly string[],
+): TreatmentOutcomeResult {
+  const suppressSet = suppressOnEvents ? new Set(suppressOnEvents) : SUPPRESSING_EVENTS;
   const entry: TreatmentOutcomeResult = {
     recorded: true,
     outcomeId: `ts_out_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-    suppressed: SUPPRESSING_EVENTS.has(event.event),
+    suppressed: suppressSet.has(event.event),
     mid: event.mid,
     contextId: event.contextId,
     treatmentId: event.treatmentId,
@@ -129,6 +133,7 @@ export type TsAdapterContext = {
   ccreRules?: readonly MockCcreRule[];
   portfolios?: PortfolioSnapshotProvider;
   funding?: FundingFact;
+  suppressOnEvents?: readonly string[];
   extraAttributeResolver?: (
     personaId: string,
     requestedKeys: readonly string[],
@@ -143,8 +148,8 @@ export type TsAdapterContext = {
 export type TsAdapterFactory = (ctx: TsAdapterContext) => TsAdapter;
 
 export function createFixtureTsAdapterFactory(): TsAdapterFactory {
-  return ({ state, overrides = [], ccreRules = [], portfolios = fixturePortfolioSnapshotProvider, funding, extraAttributeResolver }) =>
-    new FixtureTsAdapter(state, overrides, ccreRules, portfolios, funding, extraAttributeResolver);
+  return ({ state, overrides = [], ccreRules = [], portfolios = fixturePortfolioSnapshotProvider, funding, suppressOnEvents, extraAttributeResolver }) =>
+    new FixtureTsAdapter(state, overrides, ccreRules, portfolios, funding, extraAttributeResolver, suppressOnEvents);
 }
 
 export interface RemoteTsAdapterOptions {
@@ -294,6 +299,7 @@ function scopeToTsContext(scope: RecommendationEligibilityScope): TsAdapterConte
     ccreRules: scope.ccreRules as readonly MockCcreRule[] | undefined,
     portfolios: scope.portfolios as PortfolioSnapshotProvider | undefined,
     funding: scope.funding as FundingFact | undefined,
+    suppressOnEvents: scope.suppressOnEvents,
     extraAttributeResolver: scope.extraAttributeResolver,
   };
 }
@@ -335,6 +341,7 @@ export function adapterFromRecommendationProvider(
     ccreRules: ctx.ccreRules,
     portfolios: ctx.portfolios,
     funding: ctx.funding,
+    suppressOnEvents: ctx.suppressOnEvents,
     extraAttributeResolver: ctx.extraAttributeResolver,
   };
   const emptySelection = (): TreatmentSelectionResult => ({
@@ -424,6 +431,7 @@ export class FixtureTsAdapter implements TsAdapter {
       personaId: string,
       requestedKeys: readonly string[],
     ) => Promise<Record<string, string | number | boolean>>,
+    private readonly suppressOnEvents?: readonly string[],
   ) {
     if (typeof funding === "object") {
       this.confirmation = funding;
@@ -637,7 +645,7 @@ export class FixtureTsAdapter implements TsAdapter {
 
   async recordOutcome(event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult> {
     signal?.throwIfAborted();
-    return recordTsOutcome(event);
+    return recordTsOutcome(event, this.suppressOnEvents);
   }
 
   async selectRecommendations(request: TreatmentRequest, signal?: AbortSignal) {

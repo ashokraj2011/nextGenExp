@@ -36,7 +36,7 @@ import {
   leavingWorkQuestion, portfolioSummaryQuestion, routingIntents, routingQuestions,
   ROUTING_HISTORY_TURNS, ROUTING_HISTORY_REQUEST_LENGTH, ROUTING_HISTORY_REPLY_LENGTH,
 } from "../../packages/contracts/routing-intents";
-import { sfieldTools, toolKeys, toolVersion, type MockCcreEvaluation, type ToolKey, type ToolSetup } from "../../packages/contracts/tool-setup";
+import { defaultTsPackConfig, sfieldTools, toolKeys, toolVersion, type MockCcreEvaluation, type ToolKey, type ToolSetup } from "../../packages/contracts/tool-setup";
 import {
   recommendationArbitrateInputJsonSchema,
   recommendationArbitrateInputSchema,
@@ -124,7 +124,7 @@ export {
   domainWriteToolRef,
   domainWriteToolVersion,
 };
-import { activeContextCatalog, adapterFromRecommendationProvider, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, listTsOutcomes, type ContextScoresRequest, type FixtureState } from "../../packages/ts-adapter";
+import { activeContextCatalog, adapterFromRecommendationProvider, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, listTsOutcomes, type ContextScoresRequest, type FixtureState } from "../../packages/ts-adapter";
 import { nextStepContext, workspaceFundingContext, type WorkspaceNextStep } from "../../packages/contracts/workspace";
 import { beneficiaryReviewWorkflow, workflowDefinition } from "../../packages/contracts/customer-workflows";
 import { nextStepRecommendation, workflowOfferSource } from "./funding-offer";
@@ -568,21 +568,27 @@ export class Runtime implements IntegrationTaskRuntime {
 
   private treatmentAdapter(state: FixtureState, setup: ToolSetup | undefined, scope: Pick<Scope, "principalId" | "personaId">,
     portfolios = this.portfolioSnapshots) {
+    const adapterCtx = {
+      state,
+      overrides: setup?.treatmentOverrides,
+      ccreRules: setup?.ccreRules,
+      portfolios,
+      funding: this.store.axe.fundingFact(scope),
+      suppressOnEvents: setup?.tsConfig?.suppressOnEvents,
+      ...(this.smassBridge
+        ? {
+            extraAttributeResolver: (personaId: string, keys: readonly string[]) =>
+              this.smassBridge!.evaluateSmassCcreAttributes("wealth", personaId, keys),
+          }
+        : {}),
+    };
+    const configuredRemote = setup?.tsConfig?.remoteEndpoint?.trim();
+    if (configuredRemote && /^https?:\/\//i.test(configuredRemote)) {
+      return createRemoteTsAdapterFactory({ endpoint: configuredRemote })(adapterCtx);
+    }
     return adapterFromRecommendationProvider(
       this.recommendationRegistry.primaryEligibilityProvider("wealth"),
-      {
-        state,
-        overrides: setup?.treatmentOverrides,
-        ccreRules: setup?.ccreRules,
-        portfolios,
-        funding: this.store.axe.fundingFact(scope),
-        ...(this.smassBridge
-          ? {
-              extraAttributeResolver: (personaId: string, keys: readonly string[]) =>
-                this.smassBridge!.evaluateSmassCcreAttributes("wealth", personaId, keys),
-            }
-          : {}),
-      },
+      adapterCtx,
     );
   }
 
@@ -721,6 +727,7 @@ export class Runtime implements IntegrationTaskRuntime {
 
   async describeTsToolPack() {
     const setup = this.store.toolSetup("wealth");
+    const tsConfig = { ...defaultTsPackConfig, ...(setup.tsConfig ?? {}) };
     const adapter = this.treatmentAdapter(
       { scenarioId: host.defaultScenarioId, ordinal: 1 },
       setup,
@@ -730,8 +737,17 @@ export class Runtime implements IntegrationTaskRuntime {
     const provider = this.recommendationRegistry.primaryEligibilityProvider("wealth");
     return {
       providerId: provider?.id ?? "none",
-      providerLabel: provider?.label ?? "No TS Provider Registered",
+      providerLabel: provider?.label ?? "No Recommendation Provider Registered",
       activeTopicCount: catalog.contexts.length,
+      config: {
+        topicProviderEnabled: setup.enabled.catalog,
+        recommendationProviderEnabled: setup.enabled.selection,
+        outcomeProviderEnabled: setup.enabled.outcome ?? true,
+        propensityEnabled: setup.enabled.propensity,
+        contentResolutionMode: tsConfig.contentResolutionMode,
+        suppressOnEvents: tsConfig.suppressOnEvents,
+        remoteEndpoint: tsConfig.remoteEndpoint ?? "",
+      },
       topics: catalog.contexts.map((c) => ({
         contextId: c.contextId,
         displayName: c.displayName,
@@ -746,37 +762,43 @@ export class Runtime implements IntegrationTaskRuntime {
           label: sfieldTools.catalog.label,
           description: sfieldTools.catalog.description,
           effect: "read" as const,
+          optional: false,
           enabled: setup.enabled.catalog,
         },
         {
           stage: 2,
-          role: "Topic Propensity",
-          key: "propensity",
-          toolRef: toolRefs.propensity,
-          label: sfieldTools.propensity.label,
-          description: sfieldTools.propensity.description,
-          effect: "read" as const,
-          enabled: setup.enabled.propensity,
-        },
-        {
-          stage: 3,
-          role: "Treatment Selector",
+          role: "Recommendation & Resolution Provider",
           key: "selection",
           toolRef: `${sfieldTools.selection.id}@${treatmentDecisionVersion}`,
           label: sfieldTools.selection.label,
           description: sfieldTools.selection.description,
           effect: "read" as const,
+          optional: false,
           enabled: setup.enabled.selection,
         },
         {
-          stage: 4,
-          role: "Outcome & Suppression",
+          stage: 3,
+          role: "Outcome & Suppression Provider",
           key: "outcome",
           toolRef: toolRefs.outcome,
           label: sfieldTools.outcome.label,
           description: sfieldTools.outcome.description,
           effect: "write" as const,
+          optional: false,
           enabled: setup.enabled.outcome ?? true,
+        },
+      ],
+      optionalTools: [
+        {
+          stage: 0,
+          role: "Optional Advisory · Topic Propensity",
+          key: "propensity",
+          toolRef: toolRefs.propensity,
+          label: sfieldTools.propensity.label,
+          description: sfieldTools.propensity.description,
+          effect: "read" as const,
+          optional: true,
+          enabled: setup.enabled.propensity,
         },
       ],
       recentOutcomes: listTsOutcomes().slice(0, 15),

@@ -28,16 +28,29 @@ if (contentById.size !== contentCatalog.entries.length || Buffer.byteLength(JSON
   throw new Error("Content fixtures exceed the current catalog limits or contain duplicate IDs");
 }
 
-export function resolveCandidates(ids: string[], renderedEntries?: ContentEntry[]) {
+export function resolveCandidates(
+  ids: string[],
+  renderedEntries?: ContentEntry[],
+  resolutionMode: "ts_resolver_preferred" | "ts_resolver_only" | "local_catalog_only" = "ts_resolver_preferred",
+) {
   const candidates: Candidate[] = [];
   const rejections: { contentId: string; stage: "catalog_resolution"; reasonCode: string }[] = [];
   ids.forEach((contentId, index) => {
-    const publishedEntry = renderedEntries?.find((entry) => entry.contentId === contentId);
-    const content = publishedEntry ?? findEffectiveContentById(contentId)
-      ?? contentById.get(contentId)
-      ?? getActiveSelfServicePznProvider()?.findPublishedContentEntry(contentId);
+    const publishedEntry = resolutionMode === "local_catalog_only"
+      ? undefined
+      : renderedEntries?.find((entry) => entry.contentId === contentId);
+    const localEntry = resolutionMode === "ts_resolver_only"
+      ? undefined
+      : (findEffectiveContentById(contentId)
+        ?? contentById.get(contentId)
+        ?? getActiveSelfServicePznProvider()?.findPublishedContentEntry(contentId));
+    const content = publishedEntry ?? localEntry;
     if (!content || content.publicationStatus !== "published") {
-      rejections.push({ contentId, stage: "catalog_resolution", reasonCode: content ? "CONTENT_WITHDRAWN" : "CONTENT_NOT_FOUND" });
+      rejections.push({
+        contentId,
+        stage: "catalog_resolution",
+        reasonCode: content ? "CONTENT_WITHDRAWN" : (resolutionMode === "ts_resolver_only" ? "TS_RESOLVER_ENTRY_MISSING" : "CONTENT_NOT_FOUND"),
+      });
       return;
     }
     candidates.push({

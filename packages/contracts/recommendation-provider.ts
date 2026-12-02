@@ -160,6 +160,7 @@ export interface RecommendationEligibilityScope {
   ccreRules?: readonly unknown[];
   portfolios?: unknown;
   funding?: unknown;
+  suppressOnEvents?: readonly string[];
   extraAttributeResolver?: (
     personaId: string,
     requestedKeys: readonly string[],

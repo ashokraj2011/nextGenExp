@@ -109,7 +109,7 @@ import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerSto
 import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
 import { SFIELD_WORKFLOW_GRAMMAR_VERSION, sfieldWorkflowJsonSchema } from "../../../packages/contracts/workflow-grammar";
 import { treatmentOutcomeEventSchema } from "../../../packages/contracts/recommendation-provider";
-import { sfieldTools, toolVersion } from "../../../packages/contracts/tool-setup";
+import { defaultTsPackConfig, sfieldTools, toolVersion, tsContentResolutionModeSchema, tsSuppressEventSchema } from "../../../packages/contracts/tool-setup";
 import { adapterFromRecommendationProvider, listTsOutcomes } from "../../../packages/ts-adapter";
 import { runWorkflowCopilot, workflowCopilotRequestSchema } from "../workflow-copilot";
 import type { SelfServicePznStore } from "../self-service-pzn-store";
@@ -1309,22 +1309,78 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       return true;
     }
     const setup = store.toolSetup("wealth");
+    const tsConfig = { ...defaultTsPackConfig, ...(setup.tsConfig ?? {}) };
     const provider = recommendationRegistry.primaryEligibilityProvider("wealth");
-    const adapter = adapterFromRecommendationProvider(provider, { state: { scenarioId: demo.defaultScenarioId, ordinal: 1 }, overrides: setup.treatmentOverrides, ccreRules: setup.ccreRules });
+    const adapter = adapterFromRecommendationProvider(provider, { state: { scenarioId: demo.defaultScenarioId, ordinal: 1 }, overrides: setup.treatmentOverrides, ccreRules: setup.ccreRules, suppressOnEvents: tsConfig.suppressOnEvents });
     const catalog = await adapter.listContexts(AbortSignal.timeout(5000));
     json(res, {
       providerId: provider?.id ?? "none",
-      providerLabel: provider?.label ?? "No TS Provider Registered",
+      providerLabel: provider?.label ?? "No Recommendation Provider Registered",
       activeTopicCount: catalog.contexts.length,
+      config: {
+        topicProviderEnabled: setup.enabled.catalog,
+        recommendationProviderEnabled: setup.enabled.selection,
+        outcomeProviderEnabled: setup.enabled.outcome ?? true,
+        propensityEnabled: setup.enabled.propensity,
+        contentResolutionMode: tsConfig.contentResolutionMode,
+        suppressOnEvents: tsConfig.suppressOnEvents,
+        remoteEndpoint: tsConfig.remoteEndpoint ?? "",
+      },
       topics: catalog.contexts.map((c) => ({ contextId: c.contextId, displayName: c.displayName, description: c.description })),
       tools: [
-        { stage: 1, role: "Topic Provider", key: "catalog", toolRef: `${sfieldTools.catalog.id}@${toolVersion}`, label: sfieldTools.catalog.label, description: sfieldTools.catalog.description, effect: "read", enabled: setup.enabled.catalog },
-        { stage: 2, role: "Topic Propensity", key: "propensity", toolRef: `${sfieldTools.propensity.id}@${toolVersion}`, label: sfieldTools.propensity.label, description: sfieldTools.propensity.description, effect: "read", enabled: setup.enabled.propensity },
-        { stage: 3, role: "Treatment Selector", key: "selection", toolRef: `${sfieldTools.selection.id}@3.0.0`, label: sfieldTools.selection.label, description: sfieldTools.selection.description, effect: "read", enabled: setup.enabled.selection },
-        { stage: 4, role: "Outcome & Suppression", key: "outcome", toolRef: `${sfieldTools.outcome.id}@${toolVersion}`, label: sfieldTools.outcome.label, description: sfieldTools.outcome.description, effect: "write", enabled: setup.enabled.outcome ?? true },
+        { stage: 1, role: "Topic Provider", key: "catalog", toolRef: `${sfieldTools.catalog.id}@${toolVersion}`, label: sfieldTools.catalog.label, description: sfieldTools.catalog.description, effect: "read", optional: false, enabled: setup.enabled.catalog },
+        { stage: 2, role: "Recommendation & Resolution Provider", key: "selection", toolRef: `${sfieldTools.selection.id}@2.1.0`, label: sfieldTools.selection.label, description: sfieldTools.selection.description, effect: "read", optional: false, enabled: setup.enabled.selection },
+        { stage: 3, role: "Outcome & Suppression Provider", key: "outcome", toolRef: `${sfieldTools.outcome.id}@${toolVersion}`, label: sfieldTools.outcome.label, description: sfieldTools.outcome.description, effect: "write", optional: false, enabled: setup.enabled.outcome ?? true },
+      ],
+      optionalTools: [
+        { stage: 0, role: "Optional Advisory · Topic Propensity", key: "propensity", toolRef: `${sfieldTools.propensity.id}@${toolVersion}`, label: sfieldTools.propensity.label, description: sfieldTools.propensity.description, effect: "read", optional: true, enabled: setup.enabled.propensity },
       ],
       recentOutcomes: listTsOutcomes().slice(0, 15),
     });
+    return true;
+  }
+  if (id === "ts-pack-config" && method === "POST") {
+    requireOperator();
+    const patch = await body(
+      req,
+      z.object({
+        topicProviderEnabled: z.boolean().optional(),
+        recommendationProviderEnabled: z.boolean().optional(),
+        outcomeProviderEnabled: z.boolean().optional(),
+        propensityEnabled: z.boolean().optional(),
+        contentResolutionMode: tsContentResolutionModeSchema.optional(),
+        suppressOnEvents: z.array(tsSuppressEventSchema).max(4).optional(),
+        remoteEndpoint: z.string().trim().max(300).optional(),
+      }).strict(),
+      16 * 1024,
+    );
+    const currentSetup = store.toolSetup("wealth");
+    const prevCfg = { ...defaultTsPackConfig, ...(currentSetup.tsConfig ?? {}) };
+    const nextRemote = patch.remoteEndpoint !== undefined ? patch.remoteEndpoint.trim() : prevCfg.remoteEndpoint;
+    if (nextRemote && !/^https?:\/\//i.test(nextRemote)) {
+      throw new ApiError(400, "invalid_remote_endpoint", "Remote provider endpoint must start with http:// or https://");
+    }
+    const nextSetup = {
+      ...currentSetup,
+      enabled: {
+        ...currentSetup.enabled,
+        ...(patch.topicProviderEnabled !== undefined ? { catalog: patch.topicProviderEnabled } : {}),
+        ...(patch.recommendationProviderEnabled !== undefined ? { selection: patch.recommendationProviderEnabled } : {}),
+        ...(patch.outcomeProviderEnabled !== undefined ? { outcome: patch.outcomeProviderEnabled } : {}),
+        ...(patch.propensityEnabled !== undefined ? { propensity: patch.propensityEnabled } : {}),
+      },
+      tsConfig: {
+        contentResolutionMode: patch.contentResolutionMode ?? prevCfg.contentResolutionMode,
+        suppressOnEvents: patch.suppressOnEvents ?? prevCfg.suppressOnEvents,
+        ...(nextRemote ? { remoteEndpoint: nextRemote } : {}),
+      },
+    };
+    store.saveToolSetup("wealth", nextSetup);
+    if (runtime) {
+      json(res, await runtime.describeTsToolPack());
+      return true;
+    }
+    json(res, { saved: true, config: nextSetup.tsConfig });
     return true;
   }
   if (id === "ts-outcome" && method === "POST") {

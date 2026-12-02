@@ -8,6 +8,7 @@ import { startApp } from "../apps/server/http";
 import { testClient } from "./client";
 import { startTestPreview } from "./preview";
 import { sfieldTools } from "../packages/contracts/tool-setup";
+import { contentCatalog, resolveCandidates } from "../packages/experience/content";
 import { createTreatmentSelectorProvider, RecommendationArbitrator } from "../packages/recommendations";
 import { clearTsOutcomeLedger, createDefaultTsAdapterFactory, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, RemoteTsAdapter } from "../packages/ts-adapter";
 
@@ -225,34 +226,75 @@ test("CEP runs cleanly with ZERO recommendation providers (no TS installed) and 
   }
 });
 
-test("4-Tool TS sfield Pack exposes Topic Provider -> Propensity -> Selection -> Outcome & enforces closed-loop suppression", async () => {
+test("Configurable Recommendation & Resolution Provider Pack (3-Tool Core + Optional Propensity) supports resolver modes & closed-loop suppression", async () => {
   clearTsOutcomeLedger();
+
+  // Unit check: Recommendation Resolution Provider modes
+  const baseEntry = contentCatalog.entries.find((e) => e.contentId === "beneficiary_update")!;
+  const enrichedEntry = {
+    ...baseEntry,
+    version: "9.9.9",
+    title: "Enriched Title From Provider Resolver",
+    body: "Enriched personalized body",
+  };
+  const pref = resolveCandidates(["beneficiary_update"], [enrichedEntry], "ts_resolver_preferred");
+  assert.equal(pref.candidates[0]?.publishedEntry?.title, "Enriched Title From Provider Resolver");
+  const strictMissing = resolveCandidates(["beneficiary_update"], undefined, "ts_resolver_only");
+  assert.equal(strictMissing.candidates.length, 0);
+  assert.equal(strictMissing.rejections[0]?.reasonCode, "TS_RESOLVER_ENTRY_MISSING");
+  const localOnly = resolveCandidates(["beneficiary_update"], [enrichedEntry], "local_catalog_only");
+  assert.equal(localOnly.candidates[0]?.publishedEntry, undefined);
+
   const preview = await startTestPreview();
 
   try {
     const client = await testClient(preview.url);
 
-    // 1. Inspect the 4-Tool TS sfield Pack
+    // 1. Inspect the 3-Tool Core + Optional Propensity sfield Pack
     const pack = await client.request<{
       activeTopicCount: number;
+      config: { propensityEnabled: boolean; contentResolutionMode: string; suppressOnEvents: string[] };
       tools: Array<{ stage: number; role: string; toolRef: string; enabled: boolean }>;
+      optionalTools: Array<{ role: string; toolRef: string; optional: boolean; enabled: boolean }>;
       topics: Array<{ contextId: string }>;
     }>("/api/admin/ts-pack", undefined, 200);
-    assert.equal(pack.tools.length, 4);
+    assert.equal(pack.tools.length, 3);
     assert.equal(pack.tools[0].role, "Topic Provider");
     assert.equal(pack.tools[0].toolRef, "contexts.list@1.0.0");
-    assert.equal(pack.tools[1].role, "Topic Propensity");
-    assert.equal(pack.tools[1].toolRef, "propensity.context.score@1.0.0");
-    assert.equal(pack.tools[2].role, "Treatment Selector");
-    assert.equal(pack.tools[3].role, "Outcome & Suppression");
-    assert.equal(pack.tools[3].toolRef, "treatments.outcome.record@1.0.0");
+    assert.equal(pack.tools[1].role, "Recommendation & Resolution Provider");
+    assert.equal(pack.tools[2].role, "Outcome & Suppression Provider");
+    assert.equal(pack.tools[2].toolRef, "treatments.outcome.record@1.0.0");
+    assert.equal(pack.optionalTools.length, 1);
+    assert.equal(pack.optionalTools[0].toolRef, "propensity.context.score@1.0.0");
+    assert.equal(pack.optionalTools[0].optional, true);
+    assert.equal(pack.config.contentResolutionMode, "ts_resolver_preferred");
     assert.ok(pack.activeTopicCount >= 1);
 
-    // 2. Confirm Marcus initially receives fund_account in pending-actions
+    // 2. Configure pack live via POST /api/admin/ts-pack-config (disable optional propensity & set resolution mode)
+    const updatedPack = await client.request<{
+      config: { propensityEnabled: boolean; contentResolutionMode: string; suppressOnEvents: string[] };
+      optionalTools: Array<{ enabled: boolean }>;
+    }>(
+      "/api/admin/ts-pack-config",
+      {
+        propensityEnabled: false,
+        contentResolutionMode: "ts_resolver_only",
+        suppressOnEvents: ["dismissed", "workflow_completed"],
+      },
+      200,
+    );
+    assert.equal(updatedPack.config.propensityEnabled, false);
+    assert.equal(updatedPack.optionalTools[0].enabled, false);
+    assert.equal(updatedPack.config.contentResolutionMode, "ts_resolver_only");
+
+    // Restore ts_resolver_preferred before verifying pending-actions
+    await client.request("/api/admin/ts-pack-config", { contentResolutionMode: "ts_resolver_preferred" }, 200);
+
+    // 3. Confirm Marcus initially receives fund_account in pending-actions
     const before = await client.request<Array<{ contentId: string }>>("/api/workspace/demo-new-account/pending-actions", undefined, 200);
     assert.ok(before.some((item) => item.contentId === "fund_account"));
 
-    // 3. Record a closed-loop workflow_completed outcome through sfield's treatments.outcome.record@1.0.0 tool
+    // 4. Record a closed-loop workflow_completed outcome through sfield's treatments.outcome.record@1.0.0 tool
     const outBody = await client.request<{
       outcome: { recorded: boolean; suppressed: boolean; sfieldRunId: string; toolRef: string };
       pack: { recentOutcomes: Array<{ treatmentId: string }> };
@@ -274,7 +316,7 @@ test("4-Tool TS sfield Pack exposes Topic Provider -> Propensity -> Selection ->
     assert.ok(outBody.outcome.sfieldRunId.length > 0 && outBody.outcome.sfieldRunId !== "local_adapter");
     assert.ok(outBody.pack.recentOutcomes.some((o) => o.treatmentId === "fund_account"));
 
-    // 4. Verify TS immediately suppresses fund_account on subsequent pending-actions check!
+    // 5. Verify TS immediately suppresses fund_account on subsequent pending-actions check!
     const after = await client.request<Array<{ contentId: string }>>("/api/workspace/demo-new-account/pending-actions", undefined, 200);
     assert.ok(!after.some((item) => item.contentId === "fund_account"), "Expected fund_account to be suppressed after workflow_completed outcome");
   } finally {

@@ -1736,7 +1736,11 @@ export class ExperienceService {
 
         const { recommendations } = chatTreatmentSchema.parse(result.output);
         const ids = normalizedIdsSchema.parse(recommendations.flatMap((item) => item.kind === "content" ? [item.id] : []));
-        const { candidates: resolved, rejections } = resolveCandidates(ids, current().treatmentEntries);
+        const { candidates: resolved, rejections } = resolveCandidates(
+          ids,
+          current().treatmentEntries,
+          turn.toolSetup?.tsConfig?.contentResolutionMode ?? "ts_resolver_preferred",
+        );
         const noPromotions = runtime.experiences.execution.world.exclusions(turn);
         const candidates = resolved.filter((candidate) => {
           const content = lookupContent(candidate);

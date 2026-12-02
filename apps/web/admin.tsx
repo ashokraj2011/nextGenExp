@@ -359,19 +359,67 @@ function initialDomainFromUrl(): DomainPackId {
 
 function TsToolPackCard() {
   const [pack, setPack] = useState<Awaited<ReturnType<typeof api.tsToolPack>> | null>(null);
+  const [topicEnabled, setTopicEnabled] = useState(true);
+  const [recEnabled, setRecEnabled] = useState(true);
+  const [outcomeEnabled, setOutcomeEnabled] = useState(true);
+  const [propensityEnabled, setPropensityEnabled] = useState(true);
+  const [resolutionMode, setResolutionMode] = useState<"ts_resolver_preferred" | "ts_resolver_only" | "local_catalog_only">("ts_resolver_preferred");
+  const [suppressDismissed, setSuppressDismissed] = useState(true);
+  const [suppressCompleted, setSuppressCompleted] = useState(true);
+  const [remoteEndpoint, setRemoteEndpoint] = useState("");
+  const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testNotice, setTestNotice] = useState("");
   const [testError, setTestError] = useState("");
 
+  function hydratePack(res: Awaited<ReturnType<typeof api.tsToolPack>>) {
+    setPack(res);
+    setTopicEnabled(res.config.topicProviderEnabled);
+    setRecEnabled(res.config.recommendationProviderEnabled);
+    setOutcomeEnabled(res.config.outcomeProviderEnabled);
+    setPropensityEnabled(res.config.propensityEnabled);
+    setResolutionMode(res.config.contentResolutionMode);
+    setSuppressDismissed(res.config.suppressOnEvents.includes("dismissed"));
+    setSuppressCompleted(res.config.suppressOnEvents.includes("workflow_completed"));
+    setRemoteEndpoint(res.config.remoteEndpoint ?? "");
+  }
+
   useEffect(() => {
     let mounted = true;
     void api.tsToolPack()
-      .then((res) => { if (mounted) setPack(res); })
+      .then((res) => { if (mounted) hydratePack(res); })
       .catch(() => undefined);
     return () => { mounted = false; };
   }, []);
 
   if (!pack) return null;
+
+  async function savePackConfig() {
+    setSaving(true);
+    setTestError("");
+    setTestNotice("");
+    try {
+      const suppressOnEvents: Array<"dismissed" | "workflow_completed"> = [
+        ...(suppressDismissed ? ["dismissed" as const] : []),
+        ...(suppressCompleted ? ["workflow_completed" as const] : []),
+      ];
+      const updated = await api.saveTsPackConfig({
+        topicProviderEnabled: topicEnabled,
+        recommendationProviderEnabled: recEnabled,
+        outcomeProviderEnabled: outcomeEnabled,
+        propensityEnabled,
+        contentResolutionMode: resolutionMode,
+        suppressOnEvents,
+        remoteEndpoint: remoteEndpoint.trim(),
+      });
+      hydratePack(updated);
+      setTestNotice("Saved Recommendation & Resolution Provider configuration cleanly in sfield.");
+    } catch (err) {
+      setTestError(messageFor(err));
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function fireTestOutcome(event: "impression" | "workflow_completed") {
     setBusy(true);
@@ -386,10 +434,10 @@ function TsToolPackCard() {
         channel: "admin_preview",
         note: `Tested via Tool Setup (${event})`,
       });
-      setPack(res.pack);
+      hydratePack(res.pack);
       setTestNotice(
         `Recorded "${res.outcome.event}" via ${res.outcome.toolRef} (sfield run ${res.outcome.sfieldRunId})`
-        + (res.outcome.suppressed ? " — treatment now suppressed in TS." : " — logged for attribution."),
+        + (res.outcome.suppressed ? " — treatment now suppressed." : " — logged for attribution."),
       );
     } catch (err) {
       setTestError(messageFor(err));
@@ -398,18 +446,24 @@ function TsToolPackCard() {
     }
   }
 
+  const toggleMap: Record<string, { checked: boolean; set: (v: boolean) => void }> = {
+    catalog: { checked: topicEnabled, set: setTopicEnabled },
+    selection: { checked: recEnabled, set: setRecEnabled },
+    outcome: { checked: outcomeEnabled, set: setOutcomeEnabled },
+  };
+
   return (
     <section className="admin-card" aria-labelledby="ts-tool-pack-title" style={{ marginTop: "14px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
         <div>
           <h2 id="ts-tool-pack-title" style={{ display: "inline-flex", alignItems: "center", gap: "8px", margin: 0 }}>
             <Layers size={18} color="var(--teal)" aria-hidden="true" />
-            Treatment Selector · 4-Tool <code>sfield</code> Pack (Topic Provider → Outcome Loop)
+            Recommendation &amp; Resolution Provider Pack (<code>sfield</code> · Configurable)
           </h2>
           <p style={{ margin: "6px 0 0", color: "var(--muted)", fontSize: "0.86rem" }}>
-            TS plugs cleanly into <strong>sfield</strong> as a 4-stage decision tool pack — owning{" "}
-            <strong>Topic Discovery, Propensity, Treatment Selection &amp; Closed-Loop Outcomes</strong> while keeping{" "}
-            <code>sfield</code> (orchestration/HITL), <code>smass</code> (data models), and <code>sphoton</code> (UI) 100% undiluted.
+            Pluggable <strong>sfield</strong> tool pack (currently backed by <strong>{pack.providerLabel}</strong>) — configure{" "}
+            <strong>Topic Provider</strong>, <strong>Recommendation &amp; Resolution Provider</strong> (enriched content), and{" "}
+            <strong>Outcome Suppression</strong> independently with zero dilution of <code>sfield</code>, <code>smass</code>, or <code>sphoton</code>.
           </p>
         </div>
         <div style={{ display: "inline-flex", gap: "8px", flexWrap: "wrap" }}>
@@ -425,52 +479,132 @@ function TsToolPackCard() {
       {testNotice && <p style={{ margin: "10px 0 0", color: "var(--teal-dark)", fontSize: "0.82rem", fontWeight: 600 }} role="status">{testNotice}</p>}
       {testError && <p className="admin-error" role="alert" style={{ marginTop: "10px" }}>{testError}</p>}
 
+      {/* 3 Core Pluggable Stages */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))",
           gap: "10px",
           marginTop: "14px",
         }}
       >
-        {pack.tools.map((tool) => (
-          <div
-            key={tool.key}
-            style={{
-              padding: "12px 13px",
-              borderRadius: "11px",
-              border: "1px solid var(--line)",
-              background: "var(--paper)",
-              display: "grid",
-              gap: "4px",
-            }}
-          >
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
-              <span style={{ fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--teal-dark)" }}>
-                Stage {tool.stage} · {tool.role}
-              </span>
-              <span
-                style={{
-                  fontSize: "0.66rem",
-                  fontWeight: 700,
-                  padding: "1px 7px",
-                  borderRadius: "999px",
-                  background: tool.enabled ? "var(--teal-pale)" : "rgba(148,163,184,0.16)",
-                  color: tool.enabled ? "var(--teal-dark)" : "var(--muted)",
-                }}
-              >
-                {tool.enabled ? tool.effect.toUpperCase() : "DISABLED"}
-              </span>
+        {pack.tools.map((tool) => {
+          const toggle = toggleMap[tool.key];
+          const isOn = toggle ? toggle.checked : tool.enabled;
+          return (
+            <div
+              key={tool.key}
+              style={{
+                padding: "12px 14px",
+                borderRadius: "11px",
+                border: "1px solid var(--line)",
+                background: "var(--paper)",
+                display: "grid",
+                gap: "5px",
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+                <span style={{ fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--teal-dark)" }}>
+                  Stage {tool.stage} · {tool.role}
+                </span>
+                {toggle && (
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontSize: "0.7rem", fontWeight: 700, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label={`Enable ${tool.role}`}
+                      checked={isOn}
+                      onChange={(e) => toggle.set(e.target.checked)}
+                    />
+                    <span>{isOn ? tool.effect.toUpperCase() : "OFF"}</span>
+                  </label>
+                )}
+              </div>
+              <strong style={{ fontSize: "0.87rem" }}>{tool.label}</strong>
+              <code style={{ fontSize: "0.72rem", color: "var(--soft-ink)" }}>{tool.toolRef}</code>
+              <span style={{ fontSize: "0.75rem", color: "var(--muted)", lineHeight: 1.4 }}>{tool.description}</span>
             </div>
-            <strong style={{ fontSize: "0.86rem" }}>{tool.label}</strong>
-            <code style={{ fontSize: "0.72rem", color: "var(--soft-ink)" }}>{tool.toolRef}</code>
-            <span style={{ fontSize: "0.75rem", color: "var(--muted)", lineHeight: 1.4 }}>{tool.description}</span>
+          );
+        })}
+      </div>
+
+      {/* Configurable Resolution Mode, Optional Propensity & Remote Endpoint */}
+      <div
+        style={{
+          marginTop: "12px",
+          padding: "14px 16px",
+          borderRadius: "11px",
+          border: "1px solid var(--line)",
+          background: "var(--paper)",
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))",
+          gap: "14px 18px",
+          alignItems: "end",
+        }}
+      >
+        <label style={{ display: "grid", gap: "5px", fontSize: "0.76rem", fontWeight: 600, minWidth: 0 }}>
+          <span>Recommendation Resolution Provider Mode</span>
+          <select
+            aria-label="Recommendation Resolution Provider Mode"
+            value={resolutionMode}
+            onChange={(e) => setResolutionMode(e.target.value as "ts_resolver_preferred" | "ts_resolver_only" | "local_catalog_only")}
+            style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line-strong)", background: "var(--white)", color: "var(--ink)", fontSize: "0.8rem" }}
+          >
+            <option value="ts_resolver_preferred">Provider Resolver Preferred (Enriched + Local Fallback)</option>
+            <option value="ts_resolver_only">Provider Resolver Only (Require Enriched Content)</option>
+            <option value="local_catalog_only">Local Catalog Only (CEP Experience Registry)</option>
+          </select>
+        </label>
+
+        <label style={{ display: "grid", gap: "5px", fontSize: "0.76rem", fontWeight: 600, minWidth: 0 }}>
+          <span>Remote Provider Endpoint (optional HTTP URL)</span>
+          <input
+            type="url"
+            placeholder="Blank = local Self-Service PZN / Fixture provider"
+            value={remoteEndpoint}
+            onChange={(e) => setRemoteEndpoint(e.target.value)}
+            style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line-strong)", background: "var(--white)", color: "var(--ink)", fontSize: "0.8rem" }}
+          />
+        </label>
+
+        <div style={{ display: "grid", gap: "7px", fontSize: "0.77rem", minWidth: 0 }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "7px", cursor: "pointer", fontWeight: 600 }}>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={propensityEnabled}
+              onChange={(e) => setPropensityEnabled(e.target.checked)}
+            />
+            <span>Optional Advisory: Topic Propensity (<code>propensity.context.score</code>)</span>
+          </label>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "10px", color: "var(--muted)" }}>
+            <span>Auto-suppress on:</span>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", cursor: "pointer" }}>
+              <input type="checkbox" checked={suppressDismissed} onChange={(e) => setSuppressDismissed(e.target.checked)} />
+              <code>dismissed</code>
+            </label>
+            <label style={{ display: "inline-flex", alignItems: "center", gap: "4px", cursor: "pointer" }}>
+              <input type="checkbox" checked={suppressCompleted} onChange={(e) => setSuppressCompleted(e.target.checked)} />
+              <code>workflow_completed</code>
+            </label>
           </div>
-        ))}
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={saving}
+            onClick={() => void savePackConfig()}
+            style={{ background: "var(--teal)", color: "#fff", borderColor: "var(--teal)", fontWeight: 650 }}
+          >
+            <ShieldCheck size={14} aria-hidden="true" /> {saving ? "Saving…" : "Save Provider Config"}
+          </button>
+        </div>
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginTop: "12px", fontSize: "0.76rem", color: "var(--muted)" }}>
-        <strong>Active Topics from TS Topic Provider ({pack.activeTopicCount}):</strong>
+        <strong>Active Topics from Topic Provider ({pack.activeTopicCount}):</strong>
         {pack.topics.map((t) => (
           <code key={t.contextId} style={{ padding: "2px 7px", borderRadius: "6px", background: "var(--paper)", border: "1px solid var(--line)" }}>
             {t.contextId}

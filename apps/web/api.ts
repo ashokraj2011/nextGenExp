@@ -915,6 +915,15 @@ export const api = {
       providerId: string;
       providerLabel: string;
       activeTopicCount: number;
+      config: {
+        topicProviderEnabled: boolean;
+        recommendationProviderEnabled: boolean;
+        outcomeProviderEnabled: boolean;
+        propensityEnabled: boolean;
+        contentResolutionMode: import("../../packages/contracts/tool-setup").TsContentResolutionMode;
+        suppressOnEvents: Array<import("../../packages/contracts/tool-setup").TsSuppressEvent>;
+        remoteEndpoint: string;
+      };
       topics: Array<{ contextId: string; displayName: string; description?: string }>;
       tools: Array<{
         stage: number;
@@ -924,30 +933,73 @@ export const api = {
         label: string;
         description: string;
         effect: "read" | "write";
+        optional: boolean;
+        enabled: boolean;
+      }>;
+      optionalTools: Array<{
+        stage: number;
+        role: string;
+        key: string;
+        toolRef: string;
+        label: string;
+        description: string;
+        effect: "read" | "write";
+        optional: boolean;
         enabled: boolean;
       }>;
       recentOutcomes: Array<import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult>;
     }>("/api/admin/ts-pack"),
+  saveTsPackConfig: (patch: {
+    topicProviderEnabled?: boolean;
+    recommendationProviderEnabled?: boolean;
+    outcomeProviderEnabled?: boolean;
+    propensityEnabled?: boolean;
+    contentResolutionMode?: import("../../packages/contracts/tool-setup").TsContentResolutionMode;
+    suppressOnEvents?: Array<import("../../packages/contracts/tool-setup").TsSuppressEvent>;
+    remoteEndpoint?: string;
+  }) =>
+    request<{
+      providerId: string;
+      providerLabel: string;
+      activeTopicCount: number;
+      config: {
+        topicProviderEnabled: boolean;
+        recommendationProviderEnabled: boolean;
+        outcomeProviderEnabled: boolean;
+        propensityEnabled: boolean;
+        contentResolutionMode: import("../../packages/contracts/tool-setup").TsContentResolutionMode;
+        suppressOnEvents: Array<import("../../packages/contracts/tool-setup").TsSuppressEvent>;
+        remoteEndpoint: string;
+      };
+      topics: Array<{ contextId: string; displayName: string; description?: string }>;
+      tools: Array<{
+        stage: number;
+        role: string;
+        key: string;
+        toolRef: string;
+        label: string;
+        description: string;
+        effect: "read" | "write";
+        optional: boolean;
+        enabled: boolean;
+      }>;
+      optionalTools: Array<{
+        stage: number;
+        role: string;
+        key: string;
+        toolRef: string;
+        label: string;
+        description: string;
+        effect: "read" | "write";
+        optional: boolean;
+        enabled: boolean;
+      }>;
+      recentOutcomes: Array<import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult>;
+    }>("/api/admin/ts-pack-config", patch),
   recordTsOutcome: (event: import("../../packages/contracts/recommendation-provider").TreatmentOutcomeEvent) =>
     request<{
       outcome: import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult & { sfieldRunId: string; toolRef: string };
-      pack: {
-        providerId: string;
-        providerLabel: string;
-        activeTopicCount: number;
-        topics: Array<{ contextId: string; displayName: string; description?: string }>;
-        tools: Array<{
-          stage: number;
-          role: string;
-          key: string;
-          toolRef: string;
-          label: string;
-          description: string;
-          effect: "read" | "write";
-          enabled: boolean;
-        }>;
-        recentOutcomes: Array<import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult>;
-      };
+      pack: Awaited<ReturnType<typeof api.tsToolPack>>;
     }>("/api/admin/ts-outcome", event),
   workflowGrammar: () =>
     request<{

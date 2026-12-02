@@ -8,27 +8,27 @@ export const toolVersion = "1.0.0";
 export const sfieldTools = {
   catalog: {
     id: "contexts.list",
-    label: "TS Topic Provider",
+    label: "Topic Provider",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Authoritative topic, context & subcontext catalog from Treatment Selector fed to the Context Router.",
+    description: "Pluggable topic, context & subcontext catalog (e.g. Treatment Selector or local registry) fed to the Context Router.",
   },
   propensity: {
     id: "propensity.context.score",
-    label: "TS Topic Propensity",
+    label: "Topic Propensity (Optional)",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Scores topic & context relevance for the customer MID via Treatment Selector.",
+    description: "Optional advisory topic relevance scores for the customer MID.",
   },
   selection: {
     id: "treatments.eligible",
-    label: "TS Treatment Selector",
+    label: "Recommendation & Resolution Provider",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Evaluates CCRE / Treatment Map rules and returns eligible content, actions, and versioned workflows.",
+    description: "Evaluates eligibility rules and optionally resolves enriched content (renderedEntries), actions, and workflows.",
   },
   outcome: {
     id: "treatments.outcome.record",
-    label: "TS Outcome & Suppression",
+    label: "Outcome & Suppression Provider",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Records closed-loop impressions, clicks, dismissals, and workflow completions back to Treatment Selector.",
+    description: "Records closed-loop impressions, clicks, dismissals, and workflow completions for cross-channel suppression.",
   },
   balances: {
     id: "demo.balance.read",
@@ -125,6 +125,28 @@ export type MockCcreEvaluation = {
   };
   results: { name: string; contentId: string; outcome: "matched" | "excluded" | "outside_list"; reason?: string; cashAboveCents?: number }[];
 };
+export const tsContentResolutionModeSchema = z.enum([
+  "ts_resolver_preferred",
+  "ts_resolver_only",
+  "local_catalog_only",
+]);
+export type TsContentResolutionMode = z.infer<typeof tsContentResolutionModeSchema>;
+
+export const tsSuppressEventSchema = z.enum(["dismissed", "workflow_completed"]);
+export type TsSuppressEvent = z.infer<typeof tsSuppressEventSchema>;
+
+export const tsPackConfigSchema = z.object({
+  contentResolutionMode: tsContentResolutionModeSchema.default("ts_resolver_preferred"),
+  suppressOnEvents: z.array(tsSuppressEventSchema).max(4).default(["dismissed", "workflow_completed"]),
+  remoteEndpoint: z.string().trim().max(300).optional(),
+}).strict();
+export type TsPackConfig = z.infer<typeof tsPackConfigSchema>;
+
+export const defaultTsPackConfig: TsPackConfig = {
+  contentResolutionMode: "ts_resolver_preferred",
+  suppressOnEvents: ["dismissed", "workflow_completed"],
+};
+
 export const toolSetupSchema = z.object({
   enabled: z.object({
     catalog: z.boolean(), propensity: z.boolean(), selection: z.boolean(), outcome: z.boolean().optional(), balances: z.boolean(),
@@ -136,6 +158,7 @@ export const toolSetupSchema = z.object({
   ), "Each scenario and context can have one override"),
   ccreRules: mockCcreRulesSchema.optional(),
   fundingWorkflow: fundingWorkflowDefinitionSchema.optional(),
+  tsConfig: tsPackConfigSchema.optional(),
 }).strict();
 export type ToolSetup = z.infer<typeof toolSetupSchema>;
 export type TreatmentOverride = z.infer<typeof treatmentOverrideSchema>;

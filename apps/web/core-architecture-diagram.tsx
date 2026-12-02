@@ -151,16 +151,16 @@ const NODE_DETAILS: Record<DiagramNodeId, NodeDetail> = {
   },
   tool_ml: {
     id: "tool_ml",
-    title: "Treatment Selector 4-Tool Pack & Decisioning",
-    category: "Tool Type 5 · Decision Intelligence (sfield Tool Pack)",
+    title: "Recommendation & Resolution Provider Pack",
+    category: "Tool Type 5 · Configurable Decision & Resolution (sfield Pack)",
     tone: "amber",
-    general: "Treatment Selector (TS) drives decisions from Topic Discovery onwards — supplying active topics, scoring relevance, choosing eligible treatments/workflows, and recording outcomes — cleanly plugged in as governed tools.",
-    architect: "Registered as a pluggable 4-tool `sfield` pack: 1) `contexts.list@1.0.0` (Topic Provider) → 2) `propensity.context.score@1.0.0` → 3) `treatments.eligible@3.0.0` (CCRE / Treatment Map + live `smass` attributes) → 4) `treatments.outcome.record@1.0.0` (closed-loop fatigue & suppression), arbitrated by `cep.recommendations.arbitrate@1.0.0`.",
-    developer: "`packages/ts-adapter` (`TsAdapter` / `RemoteTsAdapter`) + `apps/server/runtime.ts`. Keeps `sfield` (orchestration/HITL), `smass` (data models), and `sphoton` (UI) 100% undiluted — TS owns decisioning without touching chat or UI code.",
-    protocols: ["contexts.list@1.0.0", "propensity.context.score@1.0.0", "treatments.eligible@3.0.0", "treatments.outcome.record@1.0.0"],
-    guarantee: "Zero dilution: TS owns Topics → Eligibility → Outcomes as replaceable `sfield` tools; non-TS domains run cleanly with zero hard coupling.",
-    href: adminPaths.recommendations,
-    hrefLabel: "Open Recommendation Self-Service",
+    general: "Pluggable Recommendation & Resolution Providers (such as Treatment Selector) supply active topics, rank eligible treatments/workflows, enrich content payloads, and record outcomes — all individually configurable with zero vendor lock-in.",
+    architect: "Registered as a configurable 3-tool core `sfield` pack + optional advisory tool: 1) **Topic Provider** (`contexts.list@1.0.0`) → 2) **Recommendation & Resolution Provider** (`treatments.eligible@3.0.0`, returning enriched `renderedEntries` or bare IDs per configurable resolution mode + live `smass` attributes) → 3) **Outcome & Suppression Provider** (`treatments.outcome.record@1.0.0`), plus optional **Topic Propensity** (`propensity.context.score@1.0.0`).",
+    developer: "`packages/ts-adapter` + `packages/contracts/tool-setup.ts` (`tsConfig`: `contentResolutionMode`, `suppressOnEvents`, `remoteEndpoint`, per-tool enable toggles). Keeps `sfield` (orchestration/HITL), `smass` (VDMs), and `sphoton` (UI) 100% undiluted.",
+    protocols: ["Topic Provider (contexts.list)", "Recommendation & Resolver (treatments.eligible)", "Outcome Loop (treatments.outcome.record)", "Optional Propensity"],
+    guarantee: "100% configurable & zero dilution: every role can be toggled, pointed at a remote provider, or swapped cleanly — non-TS domains run with zero coupling.",
+    href: adminPaths.tools,
+    hrefLabel: "Configure Recommendation Pack",
   },
   tool_action: {
     id: "tool_action",
@@ -179,7 +179,7 @@ const NODE_DETAILS: Record<DiagramNodeId, NodeDetail> = {
 
 const FLOW_MODES: Array<{ id: FlowFilter; label: string; hint: string }> = [
   { id: "all", label: "All Interactions", hint: "Complete end-to-end architecture across all 4 layers & 6 tool types" },
-  { id: "ts_loop", label: "TS 4-Tool Loop", hint: "TS as pluggable sfield pack: 1. Topic Provider → 2. Propensity → 3. Treatment Selector + smass attrs → 4. Outcome Recorder" },
+  { id: "ts_loop", label: "Rec & Resolver Loop", hint: "Configurable sfield Provider Pack: 1. Topic Provider → 2. Recommendation & Resolution Provider (enriched) + smass → 3. Outcome Loop (+ optional Propensity)" },
   { id: "read", label: "Read Path (SELECT)", hint: "User intent → sfield RBAC → smass 1× cache & pushdown → read tools → verified UI" },
   { id: "write", label: "Governed Write (UPDATE)", hint: "Signed UI form → sfield HITL approval → Vault-injected write tool → live UI sync" },
   { id: "stream", label: "Progressive Stream (SSE)", hint: "Instant Blueprint frame → parallel tool completion → in-place A2UI patches → live push" },
@@ -210,7 +210,7 @@ const TOOL_CARDS: Array<{
   { id: "tool_db", x: 210, title: "Databases & SQL", subtitle: "Postgres · Snowflake · DDB", badge: "SQL GUARD", badgeTone: "read" },
   { id: "tool_crm", x: 396, title: "CRM, CDP & CMS", subtitle: "Salesforce · Segment · AEM", badge: "360 · CONTENT", badgeTone: "both" },
   { id: "tool_mcp", x: 582, title: "MCP & A2A", subtitle: "External Tool/Agent Servers", badge: "JSON-RPC", badgeTone: "both" },
-  { id: "tool_ml", x: 768, title: "TS 4-Tool Pack", subtitle: "Topics → Select → Outcome", badge: "4 SFIELD TOOLS", badgeTone: "both" },
+  { id: "tool_ml", x: 768, title: "Rec & Resolver Pack", subtitle: "Topics → Resolve → Outcome", badge: "CONFIGURABLE", badgeTone: "both" },
   { id: "tool_action", x: 954, title: "Action Webhooks", subtitle: "PagerDuty · Workflows", badge: "HITL WRITE", badgeTone: "write" },
 ];
 
