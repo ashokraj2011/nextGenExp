@@ -109,7 +109,7 @@ import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerSto
 import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
 import { SFIELD_WORKFLOW_GRAMMAR_VERSION, sfieldWorkflowJsonSchema } from "../../../packages/contracts/workflow-grammar";
 import { treatmentOutcomeEventSchema } from "../../../packages/contracts/recommendation-provider";
-import { defaultTsPackConfig, sfieldTools, toolVersion, tsContentResolutionModeSchema, tsSuppressEventSchema } from "../../../packages/contracts/tool-setup";
+import { defaultTsPackConfig, sfieldTools, toolVersion, tsContentResolutionModeSchema, tsOutputClaimVerificationModeSchema, tsSessionBootstrapModeSchema, tsSuppressEventSchema } from "../../../packages/contracts/tool-setup";
 import { adapterFromRecommendationProvider, listTsOutcomes } from "../../../packages/ts-adapter";
 import { runWorkflowCopilot, workflowCopilotRequestSchema } from "../workflow-copilot";
 import type { SelfServicePznStore } from "../self-service-pzn-store";
@@ -1326,6 +1326,11 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
         contentResolutionMode: tsConfig.contentResolutionMode,
         suppressOnEvents: tsConfig.suppressOnEvents,
         remoteEndpoint: tsConfig.remoteEndpoint ?? "",
+        sessionBootstrapMode: tsConfig.sessionBootstrapMode,
+        customerFilteredCatalog: tsConfig.customerFilteredCatalog,
+        enforceAllowedTools: tsConfig.enforceAllowedTools,
+        outputClaimVerification: tsConfig.outputClaimVerification,
+        recordImpressions: tsConfig.recordImpressions,
       },
       topics: catalog.contexts.map((c) => ({ contextId: c.contextId, displayName: c.displayName, description: c.description })),
       tools: [
@@ -1352,6 +1357,11 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
         contentResolutionMode: tsContentResolutionModeSchema.optional(),
         suppressOnEvents: z.array(tsSuppressEventSchema).max(4).optional(),
         remoteEndpoint: z.string().trim().max(300).optional(),
+        sessionBootstrapMode: tsSessionBootstrapModeSchema.optional(),
+        customerFilteredCatalog: z.boolean().optional(),
+        enforceAllowedTools: z.boolean().optional(),
+        outputClaimVerification: tsOutputClaimVerificationModeSchema.optional(),
+        recordImpressions: z.boolean().optional(),
       }).strict(),
       16 * 1024,
     );
@@ -1373,6 +1383,11 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       tsConfig: {
         contentResolutionMode: patch.contentResolutionMode ?? prevCfg.contentResolutionMode,
         suppressOnEvents: patch.suppressOnEvents ?? prevCfg.suppressOnEvents,
+        sessionBootstrapMode: patch.sessionBootstrapMode ?? prevCfg.sessionBootstrapMode,
+        customerFilteredCatalog: patch.customerFilteredCatalog ?? prevCfg.customerFilteredCatalog,
+        enforceAllowedTools: patch.enforceAllowedTools ?? prevCfg.enforceAllowedTools,
+        outputClaimVerification: patch.outputClaimVerification ?? prevCfg.outputClaimVerification,
+        recordImpressions: patch.recordImpressions ?? prevCfg.recordImpressions,
         ...(nextRemote ? { remoteEndpoint: nextRemote } : {}),
       },
     };

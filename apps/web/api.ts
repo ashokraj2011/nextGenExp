@@ -923,6 +923,11 @@ export const api = {
         contentResolutionMode: import("../../packages/contracts/tool-setup").TsContentResolutionMode;
         suppressOnEvents: Array<import("../../packages/contracts/tool-setup").TsSuppressEvent>;
         remoteEndpoint: string;
+        sessionBootstrapMode: import("../../packages/contracts/tool-setup").TsSessionBootstrapMode;
+        customerFilteredCatalog: boolean;
+        enforceAllowedTools: boolean;
+        outputClaimVerification: import("../../packages/contracts/tool-setup").TsOutputClaimVerificationMode;
+        recordImpressions: boolean;
       };
       topics: Array<{ contextId: string; displayName: string; description?: string }>;
       tools: Array<{
@@ -957,6 +962,11 @@ export const api = {
     contentResolutionMode?: import("../../packages/contracts/tool-setup").TsContentResolutionMode;
     suppressOnEvents?: Array<import("../../packages/contracts/tool-setup").TsSuppressEvent>;
     remoteEndpoint?: string;
+    sessionBootstrapMode?: import("../../packages/contracts/tool-setup").TsSessionBootstrapMode;
+    customerFilteredCatalog?: boolean;
+    enforceAllowedTools?: boolean;
+    outputClaimVerification?: import("../../packages/contracts/tool-setup").TsOutputClaimVerificationMode;
+    recordImpressions?: boolean;
   }) =>
     request<{
       providerId: string;
@@ -970,6 +980,11 @@ export const api = {
         contentResolutionMode: import("../../packages/contracts/tool-setup").TsContentResolutionMode;
         suppressOnEvents: Array<import("../../packages/contracts/tool-setup").TsSuppressEvent>;
         remoteEndpoint: string;
+        sessionBootstrapMode: import("../../packages/contracts/tool-setup").TsSessionBootstrapMode;
+        customerFilteredCatalog: boolean;
+        enforceAllowedTools: boolean;
+        outputClaimVerification: import("../../packages/contracts/tool-setup").TsOutputClaimVerificationMode;
+        recordImpressions: boolean;
       };
       topics: Array<{ contextId: string; displayName: string; description?: string }>;
       tools: Array<{

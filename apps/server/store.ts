@@ -143,6 +143,16 @@ export type TurnRecord = {
   treatmentCcre?: MockCcreEvaluation;
   treatmentFormats?: { legacy: string[]; workflows: TreatmentRecommendations; matches?: RuleWorkflowMatch[]; actionMatches?: { name: string; contextId: string; condition: MockCcreCondition; action: ActionRecommendation }[] };
   treatmentEntries?: ContentEntry[];
+  empathyAssessment?: import("../../packages/contracts/empathy").EmotionalAssessment;
+  tsDecisionMeta?: {
+    decisionId: string;
+    ttlSeconds: number;
+    expiresAt: number;
+    allowedTools: string[];
+    directives: string[];
+    grants: import("../../packages/contracts/agentic").EligibilityGrant[];
+    outputVerification?: import("../../packages/contracts/recommendation-provider").OutputClaimVerifyResult;
+  };
   recordId?: string;
   requestedRecordIntent?: string;
   operatorName?: string;

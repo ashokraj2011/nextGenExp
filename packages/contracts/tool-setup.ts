@@ -135,16 +135,41 @@ export type TsContentResolutionMode = z.infer<typeof tsContentResolutionModeSche
 export const tsSuppressEventSchema = z.enum(["dismissed", "workflow_completed"]);
 export type TsSuppressEvent = z.infer<typeof tsSuppressEventSchema>;
 
+export const tsSessionBootstrapModeSchema = z.enum(["collapsed", "individual"]);
+export type TsSessionBootstrapMode = z.infer<typeof tsSessionBootstrapModeSchema>;
+
+export const tsOutputClaimVerificationModeSchema = z.enum([
+  "off",
+  "local_decision_check",
+  "remote_ts_verify",
+]);
+export type TsOutputClaimVerificationMode = z.infer<typeof tsOutputClaimVerificationModeSchema>;
+
 export const tsPackConfigSchema = z.object({
   contentResolutionMode: tsContentResolutionModeSchema.default("ts_resolver_preferred"),
   suppressOnEvents: z.array(tsSuppressEventSchema).max(4).default(["dismissed", "workflow_completed"]),
   remoteEndpoint: z.string().trim().max(300).optional(),
+  /** Steps 4-6: collapse contexts + propensity + pending-actions into one session-start call. */
+  sessionBootstrapMode: tsSessionBootstrapModeSchema.default("collapsed"),
+  /** Step 4: filter active topic catalog to contexts this customer MID can be served on. */
+  customerFilteredCatalog: z.boolean().default(true),
+  /** Step 17: intersect LLM-visible tools with TS decision allowedTools (never widens RBAC). */
+  enforceAllowedTools: z.boolean().default(true),
+  /** Step 18: post-generation verification that products/claims in reply text are eligible. */
+  outputClaimVerification: tsOutputClaimVerificationModeSchema.default("local_decision_check"),
+  /** Steps 7 & 20: automatically send impression outcomes to TS when cards render. */
+  recordImpressions: z.boolean().default(true),
 }).strict();
 export type TsPackConfig = z.infer<typeof tsPackConfigSchema>;
 
 export const defaultTsPackConfig: TsPackConfig = {
   contentResolutionMode: "ts_resolver_preferred",
   suppressOnEvents: ["dismissed", "workflow_completed"],
+  sessionBootstrapMode: "collapsed",
+  customerFilteredCatalog: true,
+  enforceAllowedTools: true,
+  outputClaimVerification: "local_decision_check",
+  recordImpressions: true,
 };
 
 export const toolSetupSchema = z.object({

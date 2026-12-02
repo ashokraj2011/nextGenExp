@@ -49,10 +49,12 @@ import {
   treatmentOutcomeInputJsonSchema,
   treatmentOutcomeResultJsonSchema,
   treatmentOutcomeResultSchema,
+  type OutputClaimVerifyResult,
   type RecommendationArbitrateResult,
   type RecommendationDomain,
   type RecommendationProvider,
   type RecommendationProviderDescriptor,
+  type SessionBootstrapResult,
   type TreatmentOutcomeEvent,
   type TreatmentOutcomeResult,
 } from "../../packages/contracts/recommendation-provider";
@@ -124,7 +126,21 @@ export {
   domainWriteToolRef,
   domainWriteToolVersion,
 };
-import { activeContextCatalog, adapterFromRecommendationProvider, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, listTsOutcomes, type ContextScoresRequest, type FixtureState } from "../../packages/ts-adapter";
+import {
+  activeContextCatalog,
+  adapterFromRecommendationProvider,
+  createRemoteTsAdapterFactory,
+  createTreatmentSelectorRecommendationProvider,
+  DEFAULT_TS_DECISION_TTL_SECONDS,
+  fixtureEligibleSets,
+  intersectAllowedTools,
+  listTsOutcomes,
+  verifyOutputClaimsLocal,
+  type ContextScoresRequest,
+  type FixtureState,
+  type TreatmentRequest,
+} from "../../packages/ts-adapter";
+import { EligibilityAuthority } from "./eligibility-authority";
 import { nextStepContext, workspaceFundingContext, type WorkspaceNextStep } from "../../packages/contracts/workspace";
 import { beneficiaryReviewWorkflow, workflowDefinition } from "../../packages/contracts/customer-workflows";
 import { nextStepRecommendation, workflowOfferSource } from "./funding-offer";
@@ -280,6 +296,7 @@ export class Runtime implements IntegrationTaskRuntime {
   private readonly empathyObservers = new Map<string, (timing: TimedCall) => void>();
   readonly funding: FundingAgent;
   readonly experiences: ExperienceAgent;
+  readonly eligibility: EligibilityAuthority;
   private constructor(
     private readonly store: Store,
     private readonly now: () => number,
@@ -304,6 +321,7 @@ export class Runtime implements IntegrationTaskRuntime {
     private readonly recommendationRegistry: RecommendationProviderRegistry = new RecommendationProviderRegistry([createTreatmentSelectorRecommendationProvider()]),
   ) {
     this.integrationExecutor = new TaskCallExecutor(integrationTasks?.orders, connectorStore);
+    this.eligibility = new EligibilityAuthority(store, now);
     this.funding = new FundingAgent(store, () => this.sf, now);
     const execution = new AgenticExecution(store, () => this.sf, now, (turnId) => this.current(turnId), portfolioSnapshots, goalProgressProvider, goalBudget, recommendationRegistry);
     this.experiences = new ExperienceAgent(execution, () => this.sf);
@@ -628,7 +646,33 @@ export class Runtime implements IntegrationTaskRuntime {
       context = turn.route.contextId;
     }
     const accountId = turn.retirementAccounts?.selected?.id;
-    const input = { mid: persona.syntheticMid, context, ...(accountId && { accountId }) };
+    // Step 13: Gather full turn context — candidates, empathy signals, and items already shown this session.
+    const priorTurns = this.store.conversationTurns(conversation.id)
+      .filter((t) => t.public.id !== turn.public.id);
+    const shownInSession: string[] = [
+      ...new Set(
+        priorTurns.flatMap((t) => t.treatmentFormats?.legacy ?? []),
+      ),
+    ];
+    const candidates = turn.propensity?.scores?.map((s) => ({ contextId: s.contextId, score: s.score ?? 0 }))
+      ?? (turn.route ? [{ contextId: turn.route.contextId, score: 1 }] : undefined);
+    const empathy = turn.empathyAssessment;
+    const signals = empathy
+      ? {
+          sentiment: empathy.sentiment,
+          lifeEvent: empathy.lifeEvent,
+          suppressPromotions: empathy.suppressPromotions,
+          tone: empathy.suppressPromotions ? "empathetic_no_promo" : "standard",
+        }
+      : undefined;
+    const input: TreatmentRequest = {
+      mid: persona.syntheticMid,
+      context,
+      ...(accountId && { accountId }),
+      ...(candidates && candidates.length > 0 && { candidates }),
+      ...(signals && { signals }),
+      ...(shownInSession.length > 0 && { shownInSession }),
+    };
     let ccre: MockCcreEvaluation | undefined;
     let formats: TurnRecord["treatmentFormats"];
     try {
@@ -639,6 +683,38 @@ export class Runtime implements IntegrationTaskRuntime {
       if (result.renderedEntries) {
         requireCheck(this.store.update(turn.public.id, (row) => { row.treatmentEntries = result.renderedEntries; }), "TURN_INACTIVE");
       }
+      // Step 15 & 16: Persist TS decision metadata and issue sfield TTL Eligibility Grants per recommended workflow.
+      const decisionId = result.decisionId ?? makeId("ts_dec");
+      const ttlSeconds = result.ttlSeconds ?? DEFAULT_TS_DECISION_TTL_SECONDS;
+      const expiresAt = result.expiresAt ?? (this.now() + ttlSeconds * 1000);
+      const allowedTools = result.allowedTools ?? [];
+      const directives = result.directives ?? [];
+      const grants = result.workflowMatches.flatMap((match) => {
+        const wfTools = match.workflow.id === "account.funding.preview"
+          ? [toolRefs.fundingStatus, toolRefs.fundingOptions, toolRefs.fundingPreview]
+          : [`${match.workflow.id}@${match.workflow.version}`];
+        const issued = this.eligibility.issueWorkflowGrant(turn, {
+          runId: ctx.runId,
+          decisionId,
+          contextId: context!,
+          customerRef: persona.syntheticMid,
+          capabilityId: match.workflow.id,
+          version: match.workflow.version,
+          tools: wfTools,
+          expiresAt,
+        });
+        return issued ? [issued] : [];
+      });
+      this.store.update(turn.public.id, (row) => {
+        row.tsDecisionMeta = {
+          decisionId,
+          ttlSeconds,
+          expiresAt,
+          allowedTools,
+          directives,
+          grants,
+        };
+      });
       ccre = result.ccre;
       formats = { legacy: result.contentIds, workflows: result.recommendations, matches: result.workflowMatches, actionMatches: result.actionMatches };
       return result;
@@ -646,13 +722,140 @@ export class Runtime implements IntegrationTaskRuntime {
       if (this.inspection) {
         try {
           this.store.update(turn.public.id, (row) => {
-            row.treatmentMockInput = input;
+            row.treatmentMockInput = { mid: input.mid, context: input.context, ...(input.accountId && { accountId: input.accountId }) };
             row.treatmentCcre = ccre;
             row.treatmentFormats = formats;
           });
         } catch { /* Diagnostic storage cannot change the tool result. */ }
       }
     }
+  }
+
+  /**
+   * Step 17: Narrow LLM-visible tools by intersecting sfield RBAC tools with TS allowedTools.
+   * Never widens permissions beyond what sfield already allows.
+   */
+  narrowToolsForTurn(turn: TurnRecord, rbacAllowedTools: readonly string[]): string[] {
+    const setup = turn.toolSetup ?? this.store.toolSetup("wealth");
+    const enforce = setup.tsConfig?.enforceAllowedTools !== false;
+    return intersectAllowedTools(rbacAllowedTools, turn.tsDecisionMeta?.allowedTools, enforce);
+  }
+
+  /**
+   * Step 23: Validate an sfield TTL eligibility grant before executing a card-clicked workflow.
+   */
+  verifyActionGrant(scope: TurnRecord["scope"], grantId: string, toolRef: string, mid: string) {
+    return this.eligibility.requireWorkflowGrant(scope, grantId, toolRef, mid);
+  }
+
+  /**
+   * Step 18: Post-generation check confirming products/claims in reply text are eligible for this customer.
+   */
+  async verifyReplyOutputClaims(
+    turn: TurnRecord,
+    replyText: string,
+    eligibleContentIds: readonly string[],
+    signal?: AbortSignal,
+  ): Promise<OutputClaimVerifyResult> {
+    const setup = turn.toolSetup ?? this.store.toolSetup("wealth");
+    const mode = setup.tsConfig?.outputClaimVerification ?? defaultTsPackConfig.outputClaimVerification;
+    const persona = findProfileById(turn.scope.personaId);
+    const mid = persona?.syntheticMid ?? turn.scope.personaId;
+    const decisionId = turn.tsDecisionMeta?.decisionId ?? turn.decision?.decisionId ?? turn.public.id;
+    const contextId = turn.route?.contextId ?? "general";
+    const req = { mid, contextId, decisionId, replyText, eligibleContentIds };
+    if (mode === "off") return verifyOutputClaimsLocal(req, "off");
+    if (mode === "remote_ts_verify") {
+      const conversation = this.store.conversation(turn.scope.conversationId, turn.scope.principalId);
+      const adapter = this.turnTreatmentAdapter(turn, conversation);
+      if (adapter.verifyOutputClaims) {
+        try {
+          return await adapter.verifyOutputClaims(req, signal ?? AbortSignal.timeout(3000));
+        } catch {
+          return verifyOutputClaimsLocal(req, "local_decision_check");
+        }
+      }
+    }
+    return verifyOutputClaimsLocal(req, "local_decision_check");
+  }
+
+  /**
+   * Steps 4-7: Session bootstrap (either 1 collapsed call or 3 individual calls per tsConfig.sessionBootstrapMode)
+   * + automatic impression recording for returned pending-action cards.
+   */
+  async bootstrapCustomerSession(principalId: string, personaId: string): Promise<SessionBootstrapResult> {
+    const persona = findProfileById(personaId);
+    if (!persona) throw new ApiError(404, "persona_not_found", "Customer profile not found.");
+    const setup = this.store.toolSetup("wealth");
+    const tsConfig = { ...defaultTsPackConfig, ...(setup.tsConfig ?? {}) };
+    const adapter = this.treatmentAdapter(
+      { scenarioId: host.defaultScenarioId, ordinal: 1 },
+      setup,
+      { principalId, personaId },
+    );
+    const includePropensity = setup.enabled.propensity !== false;
+    const filterCatalogForCustomer = tsConfig.customerFilteredCatalog !== false;
+    const started = this.now();
+    const runBootstrap = async (targetAdapter: ReturnType<Runtime["treatmentAdapter"]>): Promise<SessionBootstrapResult> => {
+      if (tsConfig.sessionBootstrapMode === "collapsed" && targetAdapter.bootstrapSession) {
+        return targetAdapter.bootstrapSession(
+          { mid: persona.syntheticMid, domain: "wealth", includePropensity, filterCatalogForCustomer },
+          AbortSignal.timeout(5000),
+        );
+      }
+      const contexts = await targetAdapter.listContexts(
+        AbortSignal.timeout(5000),
+        filterCatalogForCustomer ? { mid: persona.syntheticMid, domain: "wealth" } : undefined,
+      );
+      const contextIds = contexts.contexts.map((c) => c.contextId);
+      const [propensity, pendingActions] = await Promise.all([
+        includePropensity && contextIds.length > 0
+          ? targetAdapter.getContextScores({ mid: persona.syntheticMid, contextIds }, AbortSignal.timeout(5000))
+          : Promise.resolve(undefined),
+        targetAdapter.selectEligibleContent({ mid: persona.syntheticMid, context: "pending-actions" }, AbortSignal.timeout(5000)),
+      ]);
+      return {
+        mid: persona.syntheticMid,
+        collapsed: false,
+        elapsedMs: this.now() - started,
+        decisionId: pendingActions.decisionId ?? makeId("ts_boot"),
+        ttlSeconds: pendingActions.ttlSeconds ?? DEFAULT_TS_DECISION_TTL_SECONDS,
+        expiresAt: pendingActions.expiresAt ?? (this.now() + DEFAULT_TS_DECISION_TTL_SECONDS * 1000),
+        contexts,
+        ...(propensity ? { propensity } : {}),
+        pendingActions,
+      };
+    };
+    let result: SessionBootstrapResult;
+    try {
+      result = await runBootstrap(adapter);
+    } catch {
+      const provider = this.recommendationRegistry.primaryEligibilityProvider("wealth");
+      const fallbackAdapter = adapterFromRecommendationProvider(provider, {
+        state: { scenarioId: host.defaultScenarioId, ordinal: 1 },
+        overrides: setup.treatmentOverrides,
+        ccreRules: setup.ccreRules,
+        portfolios: this.portfolioSnapshots,
+        funding: this.store.axe.fundingFact({ principalId, personaId }),
+        suppressOnEvents: tsConfig.suppressOnEvents,
+      });
+      result = await runBootstrap(fallbackAdapter);
+    }
+    // Step 7: Record impression events for pending-action cards rendered in home state.
+    if (tsConfig.recordImpressions !== false && setup.enabled.outcome !== false) {
+      const pending = result.pendingActions as { contentIds?: string[] } | undefined;
+      for (const contentId of pending?.contentIds ?? []) {
+        void adapter.recordOutcome({
+          mid: persona.syntheticMid,
+          contextId: "pending-actions",
+          treatmentId: contentId,
+          event: "impression",
+          channel: "workspace",
+          note: `Home bootstrap impression (${result.decisionId})`,
+        }, AbortSignal.timeout(3000)).catch(() => {});
+      }
+    }
+    return result;
   }
 
   private effectiveFundingStatus(persona: Pick<PersonaRecord, "personaId" | "accountFundingStatus">, principalId: string) {
@@ -761,6 +964,11 @@ export class Runtime implements IntegrationTaskRuntime {
         contentResolutionMode: tsConfig.contentResolutionMode,
         suppressOnEvents: tsConfig.suppressOnEvents,
         remoteEndpoint: tsConfig.remoteEndpoint ?? "",
+        sessionBootstrapMode: tsConfig.sessionBootstrapMode,
+        customerFilteredCatalog: tsConfig.customerFilteredCatalog,
+        enforceAllowedTools: tsConfig.enforceAllowedTools,
+        outputClaimVerification: tsConfig.outputClaimVerification,
+        recordImpressions: tsConfig.recordImpressions,
       },
       topics: catalog.contexts.map((c) => ({
         contextId: c.contextId,
@@ -872,7 +1080,9 @@ export class Runtime implements IntegrationTaskRuntime {
       if (result.status !== "succeeded" || !result.output) {
         throw new Error(result.error?.message ?? "Empathy assessment tool failed.");
       }
-      return emotionalAssessmentSchema.parse(result.output);
+      const parsed = emotionalAssessmentSchema.parse(result.output);
+      this.store.update(turnId, (turn) => { turn.empathyAssessment = parsed; });
+      return parsed;
     } finally {
       this.empathyObservers.delete(execScope.id);
       if (this.inspection) this.store.update(turnId, (turn) => {
@@ -1406,8 +1616,12 @@ export class Runtime implements IntegrationTaskRuntime {
       read("catalog", {
         inputs: turnInputSchema, outputs: contextResultSchema,
         handler: ({ turnRef }, ctx) => {
-          const { turn, conversation } = this.scopedRegistryTurn(turnRef, ctx, "catalog");
-          return this.turnTreatmentAdapter(turn, conversation).listContexts(ctx.signal);
+          const { turn, conversation, persona } = this.scopedRegistryTurn(turnRef, ctx, "catalog");
+          const setup = turn.toolSetup ?? this.store.toolSetup("wealth");
+          const filter = setup.tsConfig?.customerFilteredCatalog !== false
+            ? { mid: persona.syntheticMid, domain: "wealth" as const }
+            : undefined;
+          return this.turnTreatmentAdapter(turn, conversation).listContexts(ctx.signal, filter);
         },
       }),
       read("propensity", {
@@ -1660,6 +1874,33 @@ export class Runtime implements IntegrationTaskRuntime {
         };
         verified = verify(layout);
         this.store.update(turn.public.id, (current) => { current.trace.markers.comparisonLayoutApplied = this.now(); });
+      }
+    }
+    if (turn.tsDecisionMeta) {
+      const replyText = verified.proposal.replyText ?? "";
+      const eligibleContentIds = turn.decision.candidates.map((c) => c.contentId);
+      const outputVerification = await this.verifyReplyOutputClaims(turn, replyText, eligibleContentIds);
+      this.store.update(turn.public.id, (current) => {
+        if (current.tsDecisionMeta) current.tsDecisionMeta.outputVerification = outputVerification;
+      });
+      const setup = turn.toolSetup ?? this.store.toolSetup("wealth");
+      if (setup.tsConfig?.recordImpressions !== false && setup.enabled.outcome !== false) {
+        const persona = findProfileById(turn.scope.personaId);
+        if (!persona) return { verified, proof, unsuccessfulRead: turn.trace.intentId === "show_balance" && !proof && calls.some((call) => call.toolRef === toolRefs.balances) };
+        const conversation = this.store.conversation(turn.scope.conversationId, turn.scope.principalId);
+        const adapter = this.turnTreatmentAdapter(turn, conversation);
+        const shownIds = new Set(verified.blocks.flatMap((b) => b.proposal.candidateIds ?? []));
+        for (const candidate of turn.decision.candidates) {
+          if (shownIds.size > 0 && !shownIds.has(candidate.candidateId)) continue;
+          void adapter.recordOutcome({
+            mid: persona.syntheticMid,
+            contextId: turn.route.contextId,
+            treatmentId: candidate.contentId,
+            event: "impression",
+            channel: "chat",
+            note: `Card impression (${turn.tsDecisionMeta.decisionId})`,
+          }, AbortSignal.timeout(3000)).catch(() => {});
+        }
       }
     }
     return { verified, proof, unsuccessfulRead: turn.trace.intentId === "show_balance" && !proof && calls.some((call) => call.toolRef === toolRefs.balances) };

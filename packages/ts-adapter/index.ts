@@ -19,10 +19,19 @@ import { normalizeRecommendations, type Recommendation, type TreatmentV3 } from 
 import { getActiveSelfServicePznProvider, pznTextContentToCatalogEntry } from "../recommendations/self-service-engine";
 import { createTreatmentSelectorProvider } from "../recommendations";
 import type {
+  ContextCatalogFilterRequest,
+  IntentCandidateSignal,
+  NormalizedRecommendation,
+  OutputClaimFlag,
+  OutputClaimVerifyRequest,
+  OutputClaimVerifyResult,
   RecommendationEligibilityScope,
   RecommendationProvider,
+  SessionBootstrapRequest,
+  SessionBootstrapResult,
   TreatmentOutcomeEvent,
   TreatmentOutcomeResult,
+  TurnEmpathySignals,
 } from "../contracts/recommendation-provider";
 import agenticRecommendations from "../../fixtures/agentic-recommendations.json";
 
@@ -64,8 +73,20 @@ if (new Set(catalog.contexts.map((entry) => entry.contextId)).size !== catalog.c
 
 export type FixtureState = Readonly<{ scenarioId: string; ordinal: number }>;
 export type FundingFact = "funded" | "unfunded" | FirstDepositConfirmation;
-export type TreatmentRequest = { mid: string; context: string; accountId?: string; overrideCashCents?: number };
+export type TreatmentRequest = {
+  mid: string;
+  context: string;
+  accountId?: string;
+  overrideCashCents?: number;
+  candidates?: readonly IntentCandidateSignal[];
+  entities?: Record<string, string | number | boolean>;
+  signals?: TurnEmpathySignals;
+  shownInSession?: readonly string[];
+  otherProviderCandidates?: readonly NormalizedRecommendation[];
+};
 export type ContextScoresRequest = { mid: string; contextIds: string[] };
+
+export const DEFAULT_TS_DECISION_TTL_SECONDS = 300;
 
 export interface TreatmentSelectionResult {
   contentIds: string[];
@@ -76,18 +97,208 @@ export interface TreatmentSelectionResult {
   recommendations: TreatmentRecommendations;
   decision: TreatmentDecision;
   renderedEntries?: ReturnType<typeof pznTextContentToCatalogEntry>[];
+  /** Step 15: Decision ID & TTL bound to sfield eligibility grants. */
+  decisionId?: string;
+  ttlSeconds?: number;
+  expiresAt?: number;
+  /** Step 15 & 17: Advisory tool allowlist intersected with sfield RBAC during LLM composition. */
+  allowedTools?: string[];
+  /** Step 15: Behavioral / policy / tone directives emitted by TS for the composer. */
+  directives?: string[];
+  /** Step 14: Cross-provider arbitrated recommendations (TS + other registered providers). */
+  arbitratedRecommendations?: NormalizedRecommendation[];
 }
 export interface TreatmentRecommendationsResult extends TreatmentSelectionResult {
   response: TreatmentV3;
 }
 
 export interface TsAdapter {
-  listContexts(signal?: AbortSignal): Promise<ContextCatalog>;
+  listContexts(signal?: AbortSignal, filter?: ContextCatalogFilterRequest): Promise<ContextCatalog>;
   getContextScores(request: ContextScoresRequest, signal?: AbortSignal): Promise<PropensityResult>;
   getRankedEligibleIds(request: TreatmentRequest, signal?: AbortSignal): Promise<string[]>;
   selectEligibleContent(request: TreatmentRequest, signal?: AbortSignal): Promise<TreatmentSelectionResult>;
   selectRecommendations(request: TreatmentRequest, signal?: AbortSignal): Promise<TreatmentRecommendationsResult>;
   recordOutcome(event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult>;
+  bootstrapSession?(request: SessionBootstrapRequest, signal?: AbortSignal): Promise<SessionBootstrapResult>;
+  verifyOutputClaims?(request: OutputClaimVerifyRequest, signal?: AbortSignal): Promise<OutputClaimVerifyResult>;
+}
+
+const GATED_PRODUCT_PATTERNS: readonly { productKey: string; label: string; requiredContentIds: readonly string[]; pattern: RegExp }[] = [
+  {
+    productKey: "cash_sweep_offer",
+    label: "Cash Sweep / Idle Cash Yield",
+    requiredContentIds: ["cash_sweep_offer", "high_yield_cash_sweep"],
+    pattern: /\b(cash\s+sweep|treasury\s+ladder|high[- ]yield\s+cash|money[- ]market\s+sweep)\b/i,
+  },
+  {
+    productKey: "fund_account",
+    label: "First Deposit / Account Funding Offer",
+    requiredContentIds: ["fund_account"],
+    pattern: /\b(first\s+deposit\s+bonus|fund\s+your\s+account\s+now)\b/i,
+  },
+  {
+    productKey: "margin_lending",
+    label: "Margin Lending",
+    requiredContentIds: ["margin_lending_offer"],
+    pattern: /\b(margin\s+lending|margin\s+loan|margin\s+borrowing)\b/i,
+  },
+  {
+    productKey: "options_trading",
+    label: "Options Trading",
+    requiredContentIds: ["options_trading_offer"],
+    pattern: /\b(options\s+trading|level\s+[234]\s+options)\b/i,
+  },
+];
+
+/**
+ * Step 18 (Local deterministic verifier): confirms gated product/offer claims in reply text
+ * are backed by the eligible content IDs in the active TS decision.
+ */
+export function verifyOutputClaimsLocal(
+  request: OutputClaimVerifyRequest,
+  mode: OutputClaimVerifyResult["mode"] = "local_decision_check",
+): OutputClaimVerifyResult {
+  const checkedAt = new Date().toISOString();
+  const eligibleSet = new Set(request.eligibleContentIds);
+  if (mode === "off") {
+    return {
+      verified: true,
+      mode: "off",
+      decisionId: request.decisionId,
+      eligibleProducts: [...eligibleSet],
+      flaggedClaims: [],
+      checkedAt,
+    };
+  }
+  const flaggedClaims: OutputClaimFlag[] = [];
+  const text = request.replyText ?? "";
+  for (const rule of GATED_PRODUCT_PATTERNS) {
+    const match = text.match(rule.pattern);
+    const explicitlyMentioned = request.mentionedProducts?.includes(rule.productKey);
+    if (!match && !explicitlyMentioned) continue;
+    const isEligible = rule.requiredContentIds.some((id) => eligibleSet.has(id));
+    if (!isEligible) {
+      flaggedClaims.push({
+        claim: match?.[0] ?? rule.label,
+        productKey: rule.productKey,
+        reason: `Mentioned "${rule.label}" is not eligible in TS decision ${request.decisionId} for MID ${request.mid}.`,
+      });
+    }
+  }
+  return {
+    verified: flaggedClaims.length === 0,
+    mode,
+    decisionId: request.decisionId,
+    eligibleProducts: [...eligibleSet],
+    flaggedClaims,
+    checkedAt,
+  };
+}
+
+/**
+ * Step 17: Strict intersection helper — TS allowedTools can only NARROW the tools
+ * already permitted by sfield's RBAC/policy boundary, NEVER widen them.
+ */
+export function intersectAllowedTools(
+  rbacAllowedTools: readonly string[],
+  tsAllowedTools?: readonly string[],
+  enforce = true,
+): string[] {
+  if (!enforce || !tsAllowedTools || tsAllowedTools.length === 0) {
+    return [...rbacAllowedTools];
+  }
+  const allowed = new Set(tsAllowedTools);
+  return rbacAllowedTools.filter((toolRef) => allowed.has(toolRef));
+}
+
+function buildDecisionMetadata(
+  context: string,
+  contentIds: readonly string[],
+  workflowMatches: readonly RuleWorkflowMatch[],
+  request: TreatmentRequest,
+  nowMs = Date.now(),
+): Pick<TreatmentSelectionResult, "decisionId" | "ttlSeconds" | "expiresAt" | "allowedTools" | "directives" | "arbitratedRecommendations"> {
+  const ttlSeconds = DEFAULT_TS_DECISION_TTL_SECONDS;
+  const expiresAt = nowMs + ttlSeconds * 1000;
+  const decisionId = `ts_dec_${nowMs.toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const allowed = new Set<string>([
+    "contexts.list@1.0.0",
+    "propensity.context.score@1.0.0",
+    "treatments.eligible@2.1.0",
+    "treatments.outcome.record@1.0.0",
+    "cep.empathy.assess@1.0.0",
+    "ccre.glossary.get@1.0.0",
+  ]);
+  if (context === "balance" || contentIds.some((id) => id.includes("balance"))) {
+    allowed.add("demo.balance.read@1.0.0");
+  }
+  if (context === "portsum" || contentIds.includes("portfolio_summary")) {
+    allowed.add("portfolio.snapshot.read@1.0.0");
+  }
+  if (context === "goals" || contentIds.includes("home_buying_goal")) {
+    allowed.add("goal.progress.read@1.0.0");
+    allowed.add("goal.savings.preview@1.0.0");
+  }
+  if (context === "learning" || contentIds.includes("beneficiary_update") || contentIds.includes("retirement_learning")) {
+    allowed.add("retirement.accounts.read@1.0.0");
+  }
+  const hasFundingWorkflow = workflowMatches.some((w) => w.workflow.id === "account.funding.preview")
+    || contentIds.includes("fund_account");
+  if (hasFundingWorkflow && !request.signals?.suppressPromotions) {
+    allowed.add("account.funding.options.read@1.0.0");
+    allowed.add("account.funding.status.read@1.0.0");
+    allowed.add("account.funding.preview@1.0.0");
+  }
+
+  const directives: string[] = [];
+  if (request.signals?.suppressPromotions) {
+    directives.push("suppress_promotions_hardship", "lead_with_empathy");
+  }
+  if (request.candidates && request.candidates.length > 1) {
+    directives.push(`multi_candidate_evaluated:${request.candidates.length}`);
+  }
+  if (request.shownInSession && request.shownInSession.length > 0) {
+    directives.push(`session_history_checked:${request.shownInSession.length}`);
+  }
+  if (workflowMatches.length > 0) {
+    directives.push(...workflowMatches.map((m) => `workflow_grant:${m.workflow.id}@${m.workflow.version}`));
+  }
+
+  // Step 14: Cross-provider arbitration inside TS (TS items + otherProviderCandidates)
+  const arbitrated: NormalizedRecommendation[] = [];
+  const seen = new Set<string>();
+  contentIds.forEach((id, index) => {
+    seen.add(id);
+    arbitrated.push({
+      id: `ts:${id}`,
+      providerId: "treatment-selector",
+      providerLabel: "Treatment Selector",
+      kind: workflowMatches.some((m) => m.contentId === id) ? "workflow" : "content",
+      priority: 100 - index * 5,
+      title: id.replace(/_/g, " "),
+      contentId: id,
+    });
+  });
+  for (const other of request.otherProviderCandidates ?? []) {
+    const key = other.contentId ?? other.id;
+    if (seen.has(key)) continue;
+    if (request.signals?.suppressPromotions && (other.kind === "nba" || /offer|sweep|promo/i.test(other.title))) {
+      continue;
+    }
+    seen.add(key);
+    arbitrated.push(other);
+  }
+  arbitrated.sort((a, b) => b.priority - a.priority);
+
+  return {
+    decisionId,
+    ttlSeconds,
+    expiresAt,
+    allowedTools: [...allowed],
+    directives,
+    arbitratedRecommendations: arbitrated,
+  };
 }
 
 const tsOutcomeLedger: TreatmentOutcomeResult[] = [];
@@ -206,8 +417,9 @@ export class RemoteTsAdapter implements TsAdapter {
     return await response.json() as T;
   }
 
-  async listContexts(signal?: AbortSignal): Promise<ContextCatalog> {
-    return this.requestJson<ContextCatalog>("/contexts", { method: "GET" }, signal);
+  async listContexts(signal?: AbortSignal, filter?: ContextCatalogFilterRequest): Promise<ContextCatalog> {
+    const query = filter?.mid ? `?mid=${encodeURIComponent(filter.mid)}` : "";
+    return this.requestJson<ContextCatalog>(`/contexts${query}`, { method: "GET" }, signal);
   }
 
   async getContextScores(request: ContextScoresRequest, signal?: AbortSignal): Promise<PropensityResult> {
@@ -241,6 +453,7 @@ export class RemoteTsAdapter implements TsAdapter {
       schemaVersion: "2.1",
       recommendations: recommendations.recommendations,
     };
+    const fallbackMeta = buildDecisionMetadata(request.context, contentIds, raw.workflowMatches ?? [], request);
     return {
       contentIds,
       ccre: raw.ccre,
@@ -250,6 +463,12 @@ export class RemoteTsAdapter implements TsAdapter {
       recommendations,
       decision,
       renderedEntries: raw.renderedEntries,
+      decisionId: raw.decisionId ?? fallbackMeta.decisionId,
+      ttlSeconds: raw.ttlSeconds ?? fallbackMeta.ttlSeconds,
+      expiresAt: raw.expiresAt ?? fallbackMeta.expiresAt,
+      allowedTools: raw.allowedTools ?? fallbackMeta.allowedTools,
+      directives: raw.directives ?? fallbackMeta.directives,
+      arbitratedRecommendations: raw.arbitratedRecommendations ?? fallbackMeta.arbitratedRecommendations,
     };
   }
 
@@ -265,6 +484,57 @@ export class RemoteTsAdapter implements TsAdapter {
       method: "POST",
       body: JSON.stringify(event),
     }, signal);
+  }
+
+  async bootstrapSession(request: SessionBootstrapRequest, signal?: AbortSignal): Promise<SessionBootstrapResult> {
+    const started = Date.now();
+    const fundingStatus = typeof this.ctx.funding === "object" ? "funded" : this.ctx.funding;
+    try {
+      const remote = await this.requestJson<SessionBootstrapResult>("/session/bootstrap", {
+        method: "POST",
+        body: JSON.stringify({
+          ...request,
+          scenarioId: this.ctx.state.scenarioId,
+          ...(fundingStatus ? { fundingStatus } : {}),
+        }),
+      }, signal);
+      return { ...remote, collapsed: true, elapsedMs: Date.now() - started };
+    } catch (err) {
+      if (!(err instanceof Error && err.message === "REMOTE_TS_HTTP_404")) throw err;
+      const contexts = await this.listContexts(signal, request.filterCatalogForCustomer ? { mid: request.mid } : undefined);
+      const contextIds = contexts.contexts.map((c) => c.contextId);
+      const [propensity, pendingActions] = await Promise.all([
+        request.includePropensity !== false && contextIds.length > 0
+          ? this.getContextScores({ mid: request.mid, contextIds }, signal)
+          : Promise.resolve(undefined),
+        this.selectEligibleContent({ mid: request.mid, context: pendingActionsContext }, signal),
+      ]);
+      return {
+        mid: request.mid,
+        collapsed: false,
+        elapsedMs: Date.now() - started,
+        decisionId: pendingActions.decisionId ?? `ts_boot_${Date.now().toString(36)}`,
+        ttlSeconds: pendingActions.ttlSeconds ?? DEFAULT_TS_DECISION_TTL_SECONDS,
+        expiresAt: pendingActions.expiresAt ?? (Date.now() + DEFAULT_TS_DECISION_TTL_SECONDS * 1000),
+        contexts,
+        ...(propensity ? { propensity } : {}),
+        pendingActions,
+      };
+    }
+  }
+
+  async verifyOutputClaims(request: OutputClaimVerifyRequest, signal?: AbortSignal): Promise<OutputClaimVerifyResult> {
+    try {
+      return await this.requestJson<OutputClaimVerifyResult>("/verify-output", {
+        method: "POST",
+        body: JSON.stringify(request),
+      }, signal);
+    } catch (err) {
+      if (err instanceof Error && err.message === "REMOTE_TS_HTTP_404") {
+        return verifyOutputClaimsLocal(request, "local_decision_check");
+      }
+      throw err;
+    }
   }
 }
 
@@ -317,11 +587,40 @@ export function createTreatmentSelectorRecommendationProvider(
   );
   return {
     ...base,
-    listContexts: (scope, signal) => factory(scopeToTsContext(scope)).listContexts(signal),
+    listContexts: (scope, signal, filter) => factory(scopeToTsContext(scope)).listContexts(signal, filter),
     scoreContexts: (scope, request, signal) => factory(scopeToTsContext(scope)).getContextScores(request, signal),
     selectEligible: (scope, request, signal) => factory(scopeToTsContext(scope)).selectEligibleContent(request, signal),
     selectRecommendations: (scope, request, signal) => factory(scopeToTsContext(scope)).selectRecommendations(request, signal),
     recordOutcome: (scope, event, signal) => factory(scopeToTsContext(scope)).recordOutcome(event, signal),
+    bootstrapSession: async (scope, request, signal) => {
+      const adapter = factory(scopeToTsContext(scope));
+      if (adapter.bootstrapSession) return adapter.bootstrapSession(request, signal);
+      const started = Date.now();
+      const contexts = await adapter.listContexts(signal, request.filterCatalogForCustomer ? { mid: request.mid } : undefined);
+      const contextIds = contexts.contexts.map((c) => c.contextId);
+      const [propensity, pendingActions] = await Promise.all([
+        request.includePropensity !== false && contextIds.length > 0
+          ? adapter.getContextScores({ mid: request.mid, contextIds }, signal)
+          : Promise.resolve(undefined),
+        adapter.selectEligibleContent({ mid: request.mid, context: pendingActionsContext }, signal),
+      ]);
+      return {
+        mid: request.mid,
+        collapsed: false,
+        elapsedMs: Date.now() - started,
+        decisionId: pendingActions.decisionId ?? `ts_boot_${Date.now().toString(36)}`,
+        ttlSeconds: pendingActions.ttlSeconds ?? DEFAULT_TS_DECISION_TTL_SECONDS,
+        expiresAt: pendingActions.expiresAt ?? (Date.now() + DEFAULT_TS_DECISION_TTL_SECONDS * 1000),
+        contexts,
+        ...(propensity ? { propensity } : {}),
+        pendingActions,
+      };
+    },
+    verifyOutputClaims: async (scope, request, signal) => {
+      const adapter = factory(scopeToTsContext(scope));
+      if (adapter.verifyOutputClaims) return adapter.verifyOutputClaims(request, signal);
+      return verifyOutputClaimsLocal(request);
+    },
   };
 }
 
@@ -353,8 +652,8 @@ export function adapterFromRecommendationProvider(
     decision: { schemaVersion: "2.1", recommendations: [] },
   });
   return {
-    async listContexts(signal) {
-      if (provider?.listContexts) return await provider.listContexts(scope, signal) as ContextCatalog;
+    async listContexts(signal, filter) {
+      if (provider?.listContexts) return await provider.listContexts(scope, signal, filter) as ContextCatalog;
       return { ...catalog, contexts: [] };
     },
     async getContextScores(request, signal) {
@@ -385,6 +684,37 @@ export function adapterFromRecommendationProvider(
         return await provider.recordOutcome(scope, event, signal);
       }
       return recordTsOutcome(event);
+    },
+    async bootstrapSession(request, signal) {
+      if (provider?.bootstrapSession) {
+        return await provider.bootstrapSession(scope, request, signal);
+      }
+      const started = Date.now();
+      const contexts = await this.listContexts(signal, request.filterCatalogForCustomer ? { mid: request.mid } : undefined);
+      const contextIds = contexts.contexts.map((c) => c.contextId);
+      const [propensity, pendingActions] = await Promise.all([
+        request.includePropensity !== false && contextIds.length > 0
+          ? this.getContextScores({ mid: request.mid, contextIds }, signal)
+          : Promise.resolve(undefined),
+        this.selectEligibleContent({ mid: request.mid, context: pendingActionsContext }, signal),
+      ]);
+      return {
+        mid: request.mid,
+        collapsed: false,
+        elapsedMs: Date.now() - started,
+        decisionId: pendingActions.decisionId ?? `ts_boot_${Date.now().toString(36)}`,
+        ttlSeconds: pendingActions.ttlSeconds ?? DEFAULT_TS_DECISION_TTL_SECONDS,
+        expiresAt: pendingActions.expiresAt ?? (Date.now() + DEFAULT_TS_DECISION_TTL_SECONDS * 1000),
+        contexts,
+        ...(propensity ? { propensity } : {}),
+        pendingActions,
+      };
+    },
+    async verifyOutputClaims(request, signal) {
+      if (provider?.verifyOutputClaims) {
+        return await provider.verifyOutputClaims(scope, request, signal);
+      }
+      return verifyOutputClaimsLocal(request);
     },
   };
 }
@@ -451,18 +781,65 @@ export class FixtureTsAdapter implements TsAdapter {
     return persona;
   }
 
-  async listContexts(signal?: AbortSignal): Promise<ContextCatalog> {
+  async listContexts(signal?: AbortSignal, filter?: ContextCatalogFilterRequest): Promise<ContextCatalog> {
     signal?.throwIfAborted();
     if (this.state.scenarioId === "catalog-unavailable") throw new Error("TS_CONTEXT_CATALOG_UNAVAILABLE");
     const dynamicContexts = getActiveSelfServicePznProvider()?.listPublishedContextSummaries() ?? [];
-    if (!dynamicContexts.length) return activeContextCatalog;
     const merged = [...activeContexts];
     for (const ctx of dynamicContexts) {
       if (!merged.some((existing) => existing.contextId === ctx.contextId)) {
         merged.push(ctx);
       }
     }
-    return { ...catalog, contexts: merged };
+    if (!filter?.mid) {
+      return merged.length === activeContexts.length ? activeContextCatalog : { ...catalog, contexts: merged };
+    }
+    // Step 4: Filter active topic catalog to contexts this customer MID can be served on.
+    const selfServiceProvider = getActiveSelfServicePznProvider();
+    const filtered = merged.filter((ctx) => {
+      const baseIds = tsFixtures.base[ctx.contextId];
+      if (baseIds && baseIds.length > 0) {
+        const allSuppressed = baseIds.every((id) => Boolean(findSuppressingOutcome(filter.mid!, ctx.contextId, id)));
+        if (allSuppressed) return false;
+        return true;
+      }
+      if (selfServiceProvider) {
+        const evaluated = selfServiceProvider.evaluatePublishedForTs(filter.mid!, ctx.contextId);
+        if (evaluated && !evaluated.contextGatePassed) return false;
+      }
+      return true;
+    });
+    return { ...catalog, contexts: filtered };
+  }
+
+  async bootstrapSession(request: SessionBootstrapRequest, signal?: AbortSignal): Promise<SessionBootstrapResult> {
+    signal?.throwIfAborted();
+    const started = Date.now();
+    const contexts = await this.listContexts(
+      signal,
+      request.filterCatalogForCustomer !== false ? { mid: request.mid, domain: request.domain } : undefined,
+    );
+    const contextIds = contexts.contexts.map((c) => c.contextId);
+    const propensity = request.includePropensity !== false && contextIds.length > 0
+      ? await this.getContextScores({ mid: request.mid, contextIds }, signal)
+      : undefined;
+    const pendingActions = await this.selectEligibleContent({ mid: request.mid, context: pendingActionsContext }, signal);
+    return {
+      mid: request.mid,
+      collapsed: true,
+      elapsedMs: Date.now() - started,
+      decisionId: pendingActions.decisionId ?? `ts_boot_${Date.now().toString(36)}`,
+      ttlSeconds: pendingActions.ttlSeconds ?? DEFAULT_TS_DECISION_TTL_SECONDS,
+      expiresAt: pendingActions.expiresAt ?? (Date.now() + DEFAULT_TS_DECISION_TTL_SECONDS * 1000),
+      contexts,
+      ...(propensity ? { propensity } : {}),
+      pendingActions,
+    };
+  }
+
+  async verifyOutputClaims(request: OutputClaimVerifyRequest, signal?: AbortSignal): Promise<OutputClaimVerifyResult> {
+    signal?.throwIfAborted();
+    return verifyOutputClaimsLocal(request, "local_decision_check");
   }
 
   async getContextScores({ mid, contextIds }: ContextScoresRequest, signal?: AbortSignal): Promise<PropensityResult> {
@@ -474,7 +851,8 @@ export class FixtureTsAdapter implements TsAdapter {
     return (await this.selectEligibleContent(request, signal)).contentIds;
   }
 
-  async selectEligibleContent({ mid, context, accountId, overrideCashCents }: TreatmentRequest, signal?: AbortSignal) {
+  async selectEligibleContent(request: TreatmentRequest, signal?: AbortSignal) {
+    const { mid, context, accountId, overrideCashCents } = request;
     signal?.throwIfAborted();
     const persona = this.personaFor(mid);
     const confirmation = this.confirmation;
@@ -509,6 +887,23 @@ export class FixtureTsAdapter implements TsAdapter {
         ...(extraAttributes && { extraAttributes }),
       };
       const result = applyMockCcreRules([...ids], rules, input);
+      let ccreEval: MockCcreEvaluation | undefined = result.ccre;
+      if (request.signals?.suppressPromotions) {
+        const promoIds = result.contentIds.filter((id) => /offer|sweep|promo/i.test(id));
+        if (promoIds.length > 0) {
+          result.contentIds = result.contentIds.filter((id) => !promoIds.includes(id));
+          if (!ccreEval) ccreEval = { beforeRules: [...ids], results: [] };
+          for (const promoId of promoIds) {
+            ccreEval.results.push({
+              name: "Empathy & Hardship Guardrail",
+              contentId: promoId,
+              outcome: "excluded",
+              reason: `Suppressed promotional treatment due to empathy signal (${request.signals.sentiment ?? "hardship"}).`,
+            });
+          }
+          result.ccre = ccreEval;
+        }
+      }
       const fundingRule = rules.find((rule) => rule.contentId === "fund_account");
       const condition = fundingRule?.condition;
       const evaluatedFunding = result.ccre?.results.find((rule) => rule.contentId === "fund_account" && rule.outcome !== "outside_list");
@@ -533,7 +928,8 @@ export class FixtureTsAdapter implements TsAdapter {
         ...actionMatches.map((rule) => rule.action),
         ...recommendations.recommendations.filter((item) => item.kind === "workflow"),
       ] };
-      return { ...result, portfolio, workflowMatches, actionMatches, recommendations, decision };
+      const meta = buildDecisionMetadata(context, result.contentIds, workflowMatches, request);
+      return { ...result, portfolio, workflowMatches, actionMatches, recommendations, decision, ...meta };
     };
     const isBuiltInContext = treatmentContexts.some((entry) => entry.contextId === context);
     const selfServiceProvider = getActiveSelfServicePznProvider();

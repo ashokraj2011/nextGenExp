@@ -1195,6 +1195,12 @@ export async function startApp(options: Options) {
       if (operation === pendingActionsContext && method === "GET") {
         return json(res, await readWorkspacePendingActions(store, principalId, workspacePersona, portfolioSnapshots, inspectorEnabled, now(), recommendationRegistry));
       }
+      if (operation === "bootstrap" && method === "GET") {
+        if (!runtime) {
+          throw new ApiError(503, "runtime_unavailable", "Session bootstrap requires an active runtime.");
+        }
+        return json(res, await runtime.bootstrapCustomerSession(principalId, personaId));
+      }
       if (operation === "action-state" && method === "GET") {
         const conversationId = store.workspaceFundingConversation(principalId, personaId, viewer, Boolean(operator));
         const fact = store.axe.fundingFact({ principalId, personaId });

@@ -167,11 +167,83 @@ export interface RecommendationEligibilityScope {
   ) => Promise<Record<string, string | number | boolean>>;
 }
 
+export interface ContextCatalogFilterRequest {
+  /** Step 4: filter active topic catalog to what this customer MID can be served on. */
+  mid?: string;
+  domain?: RecommendationDomain;
+}
+
+export interface IntentCandidateSignal {
+  contextId: string;
+  score: number;
+}
+
+export interface TurnEmpathySignals {
+  sentiment?: string;
+  lifeEvent?: string;
+  suppressPromotions?: boolean;
+  tone?: string;
+}
+
 export interface RecommendationEligibilityRequest {
   mid: string;
   context: string;
   accountId?: string;
   overrideCashCents?: number;
+  /** Step 13: all intent candidates scored by the router LLM. */
+  candidates?: readonly IntentCandidateSignal[];
+  /** Step 13: extracted turn entities (e.g., accountType, amount, topic). */
+  entities?: Record<string, string | number | boolean>;
+  /** Step 13: tone/hardship signals from cep.empathy.assess@1.0.0. */
+  signals?: TurnEmpathySignals;
+  /** Step 13: content/treatment IDs already displayed in this session. */
+  shownInSession?: readonly string[];
+  /** Step 14: recommendations from other providers for cross-provider arbitration inside TS. */
+  otherProviderCandidates?: readonly NormalizedRecommendation[];
+}
+
+export interface SessionBootstrapRequest {
+  mid: string;
+  domain?: RecommendationDomain;
+  includePropensity?: boolean;
+  filterCatalogForCustomer?: boolean;
+}
+
+export interface SessionBootstrapResult {
+  mid: string;
+  collapsed: boolean;
+  elapsedMs: number;
+  decisionId: string;
+  ttlSeconds: number;
+  expiresAt: number;
+  contexts: unknown;
+  propensity?: unknown;
+  pendingActions: unknown;
+}
+
+export const outputClaimFlagSchema = z.object({
+  claim: z.string().trim().min(1).max(120),
+  productKey: z.string().trim().min(1).max(80),
+  reason: z.string().trim().min(1).max(240),
+}).strict();
+export type OutputClaimFlag = z.infer<typeof outputClaimFlagSchema>;
+
+export interface OutputClaimVerifyRequest {
+  mid: string;
+  contextId: string;
+  decisionId: string;
+  replyText: string;
+  eligibleContentIds: readonly string[];
+  mentionedProducts?: readonly string[];
+}
+
+export interface OutputClaimVerifyResult {
+  verified: boolean;
+  mode: "off" | "local_decision_check" | "remote_ts_verify";
+  decisionId: string;
+  eligibleProducts: string[];
+  flaggedClaims: OutputClaimFlag[];
+  checkedAt: string;
 }
 
 export const treatmentOutcomeEventTypeSchema = z.enum([
@@ -242,14 +314,18 @@ export interface RecommendationProvider {
   readonly domains: RecommendationDomain[];
   readonly toolRef?: string;
   evaluate(ctx: RecommendationProviderContext, signal: AbortSignal): Promise<NormalizedRecommendation[]>;
-  /** Optional: list placement/topic contexts this recommendation provider supports. */
-  listContexts?(scope: RecommendationEligibilityScope, signal?: AbortSignal): Promise<unknown>;
-  /** Optional: score topic/context propensity for a customer identifier. */
+  /** Optional (Step 4): list placement/topic contexts this recommendation provider supports, optionally filtered per customer MID. */
+  listContexts?(scope: RecommendationEligibilityScope, signal?: AbortSignal, filter?: ContextCatalogFilterRequest): Promise<unknown>;
+  /** Optional (Step 5): score topic/context propensity for a customer identifier. */
   scoreContexts?(scope: RecommendationEligibilityScope, request: { mid: string; contextIds: string[] }, signal?: AbortSignal): Promise<unknown>;
-  /** Optional: return detailed eligibility & workflow selection for surfaces like Pending Actions, Chat, or Admin preview. */
+  /** Optional (Steps 13-15): return detailed eligibility, enriched resolution, allowedTools, directives, decisionId/TTL & workflow selection. */
   selectEligible?(scope: RecommendationEligibilityScope, request: RecommendationEligibilityRequest, signal?: AbortSignal): Promise<unknown>;
   /** Optional: return normalized v3 recommendations for multi-step agentic execution. */
   selectRecommendations?(scope: RecommendationEligibilityScope, request: RecommendationEligibilityRequest, signal?: AbortSignal): Promise<unknown>;
-  /** Optional: record a closed-loop outcome (impression, click, dismissed, workflow_completed) back to the provider for fatigue/suppression. */
+  /** Optional (Steps 7, 20, 25): record a closed-loop outcome (impression, click, dismissed, workflow_completed) back to the provider for fatigue/suppression. */
   recordOutcome?(scope: RecommendationEligibilityScope, event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult>;
+  /** Optional (Steps 4-6 collapsed): single-call session bootstrap returning filtered contexts, propensity, and pending actions. */
+  bootstrapSession?(scope: RecommendationEligibilityScope, request: SessionBootstrapRequest, signal?: AbortSignal): Promise<SessionBootstrapResult>;
+  /** Optional (Step 18): post-generation check confirming products/claims in reply text are eligible for this customer. */
+  verifyOutputClaims?(scope: RecommendationEligibilityScope, request: OutputClaimVerifyRequest, signal?: AbortSignal): Promise<OutputClaimVerifyResult>;
 }

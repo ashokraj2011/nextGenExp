@@ -367,6 +367,11 @@ function TsToolPackCard() {
   const [suppressDismissed, setSuppressDismissed] = useState(true);
   const [suppressCompleted, setSuppressCompleted] = useState(true);
   const [remoteEndpoint, setRemoteEndpoint] = useState("");
+  const [sessionBootstrapMode, setSessionBootstrapMode] = useState<"collapsed" | "individual">("collapsed");
+  const [customerFilteredCatalog, setCustomerFilteredCatalog] = useState(true);
+  const [enforceAllowedTools, setEnforceAllowedTools] = useState(true);
+  const [outputClaimVerification, setOutputClaimVerification] = useState<"off" | "local_decision_check" | "remote_ts_verify">("local_decision_check");
+  const [recordImpressions, setRecordImpressions] = useState(true);
   const [saving, setSaving] = useState(false);
   const [busy, setBusy] = useState(false);
   const [testNotice, setTestNotice] = useState("");
@@ -382,6 +387,11 @@ function TsToolPackCard() {
     setSuppressDismissed(res.config.suppressOnEvents.includes("dismissed"));
     setSuppressCompleted(res.config.suppressOnEvents.includes("workflow_completed"));
     setRemoteEndpoint(res.config.remoteEndpoint ?? "");
+    setSessionBootstrapMode(res.config.sessionBootstrapMode ?? "collapsed");
+    setCustomerFilteredCatalog(res.config.customerFilteredCatalog ?? true);
+    setEnforceAllowedTools(res.config.enforceAllowedTools ?? true);
+    setOutputClaimVerification(res.config.outputClaimVerification ?? "local_decision_check");
+    setRecordImpressions(res.config.recordImpressions ?? true);
   }
 
   useEffect(() => {
@@ -411,6 +421,11 @@ function TsToolPackCard() {
         contentResolutionMode: resolutionMode,
         suppressOnEvents,
         remoteEndpoint: remoteEndpoint.trim(),
+        sessionBootstrapMode,
+        customerFilteredCatalog,
+        enforceAllowedTools,
+        outputClaimVerification,
+        recordImpressions,
       });
       hydratePack(updated);
       setTestNotice("Saved Recommendation & Resolution Provider configuration cleanly in sfield.");
@@ -590,7 +605,49 @@ function TsToolPackCard() {
           </div>
         </div>
 
-        <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center" }}>
+        <label style={{ display: "grid", gap: "5px", fontSize: "0.76rem", fontWeight: 600, minWidth: 0 }}>
+          <span>Session Bootstrap Mode (Steps 4–6)</span>
+          <select
+            aria-label="Session Bootstrap Mode"
+            value={sessionBootstrapMode}
+            onChange={(e) => setSessionBootstrapMode(e.target.value as "collapsed" | "individual")}
+            style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line-strong)", background: "var(--white)", color: "var(--ink)", fontSize: "0.8rem" }}
+          >
+            <option value="collapsed">Collapsed 1-Call Bootstrap (/session/bootstrap)</option>
+            <option value="individual">Individual 3 Calls (Catalog + Scores + Pending)</option>
+          </select>
+        </label>
+
+        <label style={{ display: "grid", gap: "5px", fontSize: "0.76rem", fontWeight: 600, minWidth: 0 }}>
+          <span>Output Claim Verification (Step 18)</span>
+          <select
+            aria-label="Output Claim Verification"
+            value={outputClaimVerification}
+            onChange={(e) => setOutputClaimVerification(e.target.value as "off" | "local_decision_check" | "remote_ts_verify")}
+            style={{ width: "100%", minWidth: 0, boxSizing: "border-box", padding: "8px 10px", borderRadius: "8px", border: "1px solid var(--line-strong)", background: "var(--white)", color: "var(--ink)", fontSize: "0.8rem" }}
+          >
+            <option value="local_decision_check">Local Decision Eligibility Check (&lt;1ms)</option>
+            <option value="remote_ts_verify">Remote TS Verify (/verify-output)</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+
+        <div style={{ display: "grid", gap: "6px", fontSize: "0.76rem", minWidth: 0 }}>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", fontWeight: 600 }}>
+            <input type="checkbox" checked={customerFilteredCatalog} onChange={(e) => setCustomerFilteredCatalog(e.target.checked)} />
+            <span>MID-Filtered Topic Catalog (Step 4)</span>
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", fontWeight: 600 }}>
+            <input type="checkbox" checked={enforceAllowedTools} onChange={(e) => setEnforceAllowedTools(e.target.checked)} />
+            <span>Enforce TS <code>allowedTools</code> Narrowing (Step 17)</span>
+          </label>
+          <label style={{ display: "inline-flex", alignItems: "center", gap: "6px", cursor: "pointer", fontWeight: 600 }}>
+            <input type="checkbox" checked={recordImpressions} onChange={(e) => setRecordImpressions(e.target.checked)} />
+            <span>Auto-Record Card Impressions (Steps 7 &amp; 20)</span>
+          </label>
+        </div>
+
+        <div style={{ gridColumn: "1 / -1", display: "flex", justifyContent: "flex-end", alignItems: "center", paddingTop: "2px" }}>
           <button
             type="button"
             className="secondary-button"
