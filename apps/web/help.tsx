@@ -14,6 +14,7 @@ import { SystemArchitecture } from "./help-system-architecture";
 import { ToolInteractionDiagram } from "./help-tool-interactions";
 import { InteractionMap } from "./help-interactions";
 import { SfieldHelp } from "./help-sfield";
+import { FullSequence25Section } from "./help-sequence-25";
 import "./help.css";
 
 const stepIcons = {
@@ -223,6 +224,7 @@ export function Help() {
     <header className="help-topbar">
       <div className="help-width help-topbar-inner">
         <nav aria-label="Help sections">
+          <a href="#sequence-25">25-Step Sequence</a>
           <a href="#interactions">Interaction map</a>
           <a href="#system-architecture">System architecture</a>
           <a href="#tool-interactions">Tools &amp; LLM</a>
@@ -242,8 +244,9 @@ export function Help() {
     <main className="help-width help-main">
       <div className="help-intro">
         <h1>How CEP &amp; sfield work</h1>
-        <p><strong>sfield</strong> (<code>@sfield/*</code>) is the standalone Governed Agent SDK powering CEP — enforcing zero-trust identity, closed tool schemas, HITL approvals, MCP federation, PII firewalling, OTel tracing, and durable storage (SQLite or Postgres with automatic JSON fallback). CEP is its multi-domain reference platform connecting language models, Treatment Selector, and A2UI surfaces.</p>
+        <p><strong>sfield</strong> (<code>@sfield/*</code>) is the standalone Governed Agent SDK powering CEP — enforcing zero-trust identity, closed tool schemas, TTL eligibility grants, HITL approvals, MCP federation, PII firewalling, OTel tracing, and durable storage. The Admin workspace is organized into <strong>2 mutually exclusive tenants</strong>: <strong>Brokerage (Core CEP)</strong> and <strong>Chat-First Recommendation Self-Service (PZN / TS)</strong>.</p>
       </div>
+      <FullSequence25Section />
       <InteractionMap run={run} />
       <div id="cep-blueprint">
         <SystemArchitecture run={run} selectContract={setContractId} />
@@ -260,19 +263,19 @@ export function Help() {
               </div>
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
-            <a className="help-cp-card" href={adminPaths.intents}>
-              <span className="help-entity-icon"><GitBranch size={17} aria-hidden="true" /></span>
+            <a className="help-cp-card" href={adminPaths.recommendations}>
+              <span className="help-entity-icon"><Sparkles size={17} aria-hidden="true" /></span>
               <div>
-                <strong>Intents, Catalog &amp; NBA Rules</strong>
-                <p>Choose a workspace to see its chat intents, published content, and recommendation sources.</p>
+                <strong>Chat-First Recommendation Self-Service (Tenant 2)</strong>
+                <p>Author Contexts, Enriched Content, TS Rules &amp; test live Treatment Resolver evaluations by chat.</p>
               </div>
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
             <a className="help-cp-card" href={adminPaths.tools}>
               <span className="help-entity-icon"><Settings2 size={17} aria-hidden="true" /></span>
               <div>
-                <strong>Tool Setup (TS &amp; CCRE Rules)</strong>
-                <p>Configure Treatment Selector overrides, CCRE eligibility rules, workflows &amp; capabilities.</p>
+                <strong>Tool Setup (Recommendation &amp; Resolution Pack)</strong>
+                <p>Configure Topic Provider, Resolution Mode, Bootstrap, Claim Verification, and Remote FastAPI Endpoint.</p>
               </div>
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
@@ -340,28 +343,28 @@ export function Help() {
             <li className="help-sfield-targets">
               <div className="help-proposal-choice">
                 <span className="help-entity-icon"><ListFilter size={16} aria-hidden="true" /></span>
-                <div><h3>Treatment Selector (TS + CCRE)</h3><p>Wealth eligibility rules, ranking overrides, eligible content, standalone actions and workflows.</p></div>
+                <div><h3>Recommendation &amp; Resolution Provider (TS + CCRE)</h3><p>Brokerage eligibility rules, enriched Treatment Resolver copy, TTL decisions, <code>allowedTools</code>, directives, and closed-loop suppression (local or Python FastAPI at <code>:8090</code>).</p></div>
               </div>
               <div className="help-proposal-choice">
                 <span className="help-entity-icon"><UsersRound size={16} aria-hidden="true" /></span>
-                <div><h3>Customer 360 NBA Engine</h3><p>Prioritized Next Best Action rules against Customer 360 signals &amp; persistent dismissals.</p></div>
+                <div><h3>Customer 360 NBA Engine</h3><p>Prioritized Next Best Action rules against Customer 360 signals &amp; persistent dismissals, arbitrated alongside TS.</p></div>
               </div>
               <div className="help-proposal-choice">
                 <span className="help-entity-icon"><Layers size={16} aria-hidden="true" /></span>
-                <div><h3>IT Ops, Sales RevOps &amp; External Engines</h3><p>Operations and sales use <code>incidents.json</code> and <code>deals.json</code>. External decision engines and ranking models connect through <code>RecommendationProvider</code>.</p></div>
+                <div><h3>Pluggable External Providers</h3><p>Swap or add any third-party decision engine, ranking model, or REST microservice through the vendor-agnostic <code>RecommendationProvider</code> contract.</p></div>
               </div>
             </li>
           </ol>
         </div>
       </section>
       <section id="design-ownership" className="help-section" aria-labelledby="ownership-title">
-        <div className="help-section-heading"><h2 id="ownership-title">Who shares a design?</h2></div>
-        <p>A tenant is one organization. Each domain has owners who publish designs and members who use them. A person can belong to more than one domain.</p>
+        <div className="help-section-heading"><h2 id="ownership-title">Two Mutually Exclusive Tenants</h2></div>
+        <p>Administration separates Core CEP from Recommendation Authoring into two independent, self-contained tenants — each with its own scoped Observe &amp; Settings views.</p>
         <ol className="help-ownership">
-          <li><strong>Tenant</strong><span>Sets up the model and the domains people can access.</span></li>
-          <li><strong>Domain</strong><span>A Wealth owner publishes a balance card in the design library.</span></li>
-          <li><strong>User</strong><span>Alice and Jordan get the same card, each filled with their own balance.</span></li>
-          <li><strong>Session and thread</strong><span>sfield keeps the conversation here so a follow-up uses the right history.</span></li>
+          <li><strong>Tenant 1 · Brokerage (Core CEP)</strong><span>Owns Customer 360, <code>smass</code> data models, <code>sfield</code> tools &amp; workflows, <code>sphoton</code> UI Studio, and Brokerage approvals.</span></li>
+          <li><strong>Tenant 2 · PZN / TS Self-Service</strong><span>Chat-first authoring for Contexts, Content Creator, Data Dictionary TS Rules, and live MID Treatment Resolver testing.</span></li>
+          <li><strong>Customer &amp; MID Scope</strong><span>Alice, Jordan, and Marcus each receive personalized, grant-verified cards hydrated from their own MID and snapshot.</span></li>
+          <li><strong>Session &amp; Thread</strong><span><code>sfield</code> preserves conversation history, TTL grants, and audit lineage across follow-ups and card clicks.</span></li>
         </ol>
         <a href={adminPaths.builder + "?view=library"}>Open the shared design library</a>
       </section>
