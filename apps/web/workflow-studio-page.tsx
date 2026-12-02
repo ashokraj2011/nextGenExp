@@ -1079,10 +1079,8 @@ export function WorkflowStudioPage() {
                         value={draft.domain}
                         onChange={(e) => syncDraft({ ...draft, domain: e.target.value as WorkflowDefinition["domain"] })}
                       >
-                        <option value="wealth">Wealth Advisory</option>
-                        <option value="operations">IT Ops &amp; SRE</option>
-                        <option value="sales">Sales &amp; RevOps</option>
-                        <option value="general">General</option>
+                        <option value="wealth">Brokerage</option>
+                        <option value="general">General Configuration</option>
                       </select>
                     </label>
                     <label className="wsp-span-2">

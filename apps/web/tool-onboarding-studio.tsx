@@ -316,9 +316,7 @@ export function ToolOnboardingStudio() {
               <label>
                 <span>Target domain</span>
                 <select value={draft.domainId} onChange={(e) => setDraft({ ...draft, domainId: e.target.value as DomainPackId })}>
-                  <option value="wealth">Wealth Advisory (wealth)</option>
-                  <option value="it_ops">IT Operations &amp; SRE (it_ops)</option>
-                  <option value="sales_revops">Sales &amp; RevOps (sales_revops)</option>
+                  <option value="wealth">Brokerage (Core CEP)</option>
                 </select>
               </label>
               <label className="span-2">

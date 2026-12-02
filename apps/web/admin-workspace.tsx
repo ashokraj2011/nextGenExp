@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { ArrowLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import { AdminNavigation } from "./admin-navigation";
+import { resolveAdminLocation } from "./admin-tenants";
 import { LabMark } from "./lab-mark";
 import { ThemeToggle } from "./theme";
 import "./admin.css";
@@ -18,7 +19,8 @@ const DataModelStudio = lazy(() => import("./data-model-studio").then(({ DataMod
 const CapabilityLineageStudio = lazy(() => import("./capability-lineage-studio").then(({ CapabilityLineageStudio }) => ({ default: CapabilityLineageStudio })));
 const IdentityVaultStudio = lazy(() => import("./identity-vault-studio").then(({ IdentityVaultStudio }) => ({ default: IdentityVaultStudio })));
 const SystemConfigStudio = lazy(() => import("./system-config-studio").then(({ SystemConfigStudio }) => ({ default: SystemConfigStudio })));
-const PolicyStudio = lazy(() => import("./policy-studio").then(({ PolicyStudio }) => ({ default: PolicyStudio })));
+const RecommendationStudio = lazy(() => import("./recommendation-studio").then(({ RecommendationStudio }) => ({ default: RecommendationStudio })));
+const ExperienceRegistryAdmin = lazy(() => import("./experience-registry-admin").then(({ ExperienceRegistryAdmin }) => ({ default: ExperienceRegistryAdmin })));
 const Customer360 = lazy(() => import("./customer-360-admin").then(({ Customer360Admin }) => ({ default: Customer360Admin })));
 const Builder = lazy(() => import("./ui-builder").then(({ UiBuilder }) => ({ default: UiBuilder })));
 const EmbedStudio = lazy(() => import("./embed-studio").then(({ EmbedStudio }) => ({ default: EmbedStudio })));
@@ -41,6 +43,8 @@ export function AdminWorkspace() {
   const guide = new URLSearchParams(location.search).get("guide");
   const [thread, setThread] = useState(() => new URLSearchParams(location.search).get("thread") ?? "");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(readSidebarCollapsed);
+  const resolved = resolveAdminLocation(path, location.search);
+  const isHelpPage = path === adminPaths.help;
 
   useEffect(() => {
     try {
@@ -99,13 +103,42 @@ export function AdminWorkspace() {
           >
             {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </button>
-          <span className="workspace-page-title">CEP</span>
+          <span className="admin-topbar-tenant-pill">{resolved.tenant.label}</span>
+          {!isHelpPage && (
+            <span className="admin-topbar-crumb">/ {resolved.hub.label}</span>
+          )}
         </div>
         <div className="admin-topbar-right">
           <ThemeToggle />
-          <a className="workspace-back" href="/chat"><ArrowLeft size={16} aria-hidden="true" />Customer view</a>
+          <a className="workspace-back" href="/chat"><ArrowLeft size={16} aria-hidden="true" />Brokerage chat</a>
         </div>
       </header>
+
+      {/* Consolidated Hub Sub-Tab Strip */}
+      {!isHelpPage && resolved.hub.tabs.length > 1 && (
+        <nav className="admin-hub-tabbar" aria-label={`${resolved.hub.label} views`}>
+          {resolved.hub.tabs.map((tab) => {
+            const Icon = tab.Icon;
+            const isActive = resolved.tab.id === tab.id;
+            const href =
+              (tab.path === adminPaths.logs || tab.path === adminPaths.inspector) && thread
+                ? `${tab.path}?thread=${encodeURIComponent(thread)}`
+                : tab.path;
+            return (
+              <a
+                key={tab.id}
+                href={href}
+                className={"admin-hub-tab" + (isActive ? " is-active" : "")}
+                aria-current={isActive ? "page" : undefined}
+              >
+                <Icon size={14} aria-hidden="true" />
+                <span>{tab.label}</span>
+              </a>
+            );
+          })}
+        </nav>
+      )}
+
       <div className="workspace-page-scroll">
         <Suspense fallback={<p className="workspace-loading" role="status">Loading…</p>}>
           {path === adminPaths.tools && <Tools />}
@@ -117,9 +150,9 @@ export function AdminWorkspace() {
           {path === adminPaths.lineage && <CapabilityLineageStudio />}
           {path === adminPaths.identity && <IdentityVaultStudio />}
           {path === adminPaths.system && <SystemConfigStudio />}
-          {path === adminPaths.recommendations && <PolicyStudio initialTab="pzn" />}
+          {path === adminPaths.recommendations && <RecommendationStudio />}
           {path === adminPaths.customers && <Customer360 />}
-          {path === adminPaths.intents && <PolicyStudio initialTab="intents" />}
+          {path === adminPaths.intents && <ExperienceRegistryAdmin />}
           {path === adminPaths.builder && <Builder />}
           {path === adminPaths.embed && <EmbedStudio />}
           {path === adminPaths.architecture && <CoreArchitecture />}

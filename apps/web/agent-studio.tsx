@@ -339,9 +339,7 @@ export function AgentStudio() {
             <label>
               <span>Primary domain</span>
               <select value={draft.domainId} onChange={(e) => setDraft({ ...draft, domainId: e.target.value as DomainPackId })}>
-                <option value="wealth">Wealth Advisory (wealth)</option>
-                <option value="it_ops">IT Operations &amp; SRE (it_ops)</option>
-                <option value="sales_revops">Sales &amp; RevOps (sales_revops)</option>
+                <option value="wealth">Brokerage (Core CEP)</option>
               </select>
             </label>
             <label>
@@ -595,10 +593,8 @@ export function AgentStudio() {
           </div>
           <div className="agent-chip-row" role="tablist" aria-label="Filter agents by domain">
             {([
-              { id: "all", label: "All Domains" },
-              { id: "wealth", label: "Wealth Advisory" },
-              { id: "sales_revops", label: "Sales & RevOps" },
-              { id: "it_ops", label: "IT Ops & SRE" },
+              { id: "wealth", label: "Brokerage" },
+              { id: "all", label: "All Agents" },
             ] as const).map((tab) => (
               <button
                 key={tab.id}

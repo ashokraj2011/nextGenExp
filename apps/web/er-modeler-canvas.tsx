@@ -26,7 +26,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { DOMAIN_PACKS, getDomainPack, type DomainPackId } from "../../packages/contracts/domain-packs";
+import { ACTIVE_CEP_DOMAINS, getDomainPack, type DomainPackId } from "../../packages/contracts/domain-packs";
 import type {
   SmassDataModelRelationEdge,
   SmassModelStatus,
@@ -1192,7 +1192,7 @@ export function ErModelerStudio({
           </span>
 
           <div className="er-pill-group" role="tablist" aria-label="Domain workspace">
-            {DOMAIN_PACKS.map((p) => (
+            {ACTIVE_CEP_DOMAINS.map((p) => (
               <button
                 key={p.id}
                 type="button"

@@ -37,28 +37,28 @@ type ChatMessage = {
 
 const STARTER_PROMPTS = [
   {
-    icon: Rocket,
-    title: "Create, Rule & Publish End-to-End",
-    subtitle: "Define context, attach text content, create Data Dictionary rule, and publish v1",
+    icon: Layers,
+    title: "1. Context & Treatment Map Creator",
+    subtitle: "Create a context, inspect subcontexts, and view all attached contents & rules",
+    prompt: "Show all contexts with attached contents and rules",
+  },
+  {
+    icon: FileText,
+    title: "2. Content Creator & Rule Publish",
+    subtitle: "Create enriched Treasury Ladder content, bind a TS rule (cash > $20k), attach & publish v1",
     prompt: "Create a Treasury Ladder recommendation for customers with cash over $20,000, attach it to a new context treasury-nudge, and publish it",
   },
   {
-    icon: Play,
-    title: "Run Live Treatment Selector (MID)",
-    subtitle: "Send Alice Morgan & Jordan Lee MIDs to TS and compare Rule Engine outputs",
-    prompt: `Test ${wealthRecommendationsTopic.displayName} for Alice Morgan and Jordan Lee`,
-  },
-  {
-    icon: BookOpen,
-    title: "Inspect Data Dictionary",
-    subtitle: "Browse namespaces, attributes, business definitions, and live resolvers",
-    prompt: "Show all Data Dictionary namespaces, attributes, and business definitions",
-  },
-  {
     icon: SlidersHorizontal,
-    title: "Extend Data Dictionary",
-    subtitle: "Add a custom business attribute and bind it to Customer 360",
-    prompt: "Add custom attribute loyalty.vip_tier (gold/platinum) to the Data Dictionary",
+    title: "3. Treatment Selector Rule Builder",
+    subtitle: "Open the interactive TS rule builder widget bound to live Data Dictionary attributes",
+    prompt: "Open the interactive rule builder widget",
+  },
+  {
+    icon: Play,
+    title: "4. Test Live Treatment Resolver (MID)",
+    subtitle: "Send Alice Morgan & Jordan Lee MIDs to TS + Treatment Resolver and compare resolved content",
+    prompt: `Test ${wealthRecommendationsTopic.displayName} for Alice Morgan and Jordan Lee`,
   },
 ];
 
@@ -567,7 +567,7 @@ export function RecommendationChatExperience({
               <MessageSquare size={13} /> Chat Studio
             </button>
             <button type="button" onClick={onOpenClassic} aria-pressed="false">
-              <Layers size={13} /> Classic Forms
+              <Layers size={13} /> Treatment Map &amp; Forms
             </button>
           </div>
         </div>
@@ -578,11 +578,11 @@ export function RecommendationChatExperience({
           {messages.length === 0 ? (
             <div className="pzn-chat-welcome">
               <div className="pzn-chat-welcome-badge">
-                <Sparkles size={14} /> End-to-End Self-Service Personalization in One Conversation
+                <Sparkles size={14} /> Tenant 3 · Chat-First Recommendation Self-Service
               </div>
-              <h2>Define contexts, text content, Data Dictionary rules, publish, and test live MIDs — just by chatting.</h2>
+              <h2>Author Contexts, Enriched Content, TS Rules &amp; Treatment Resolver — all by chat.</h2>
               <p>
-                Every action runs against the live SQLite Recommendation Platform, validates rules strictly against your Data Dictionary business definitions, and executes real Treatment Selector evaluations.
+                Every command runs through governed <code>sfield</code> tools against the Recommendation Platform: create contexts, author resolved content, build Data Dictionary rules, publish versions, and test live MID evaluations.
               </p>
 
               <div className="pzn-starter-grid">

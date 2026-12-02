@@ -154,9 +154,7 @@ export function GoldenEvalPanel() {
             <label style={{ display: "grid", gap: 4, fontSize: "0.78rem", fontWeight: 600 }}>
               <span>Workspace Domain</span>
               <select value={domainId} onChange={(e) => setDomainId(e.target.value as "wealth" | "it_ops" | "sales_revops")}>
-                <option value="wealth">Wealth Advisory</option>
-                <option value="it_ops">IT Ops &amp; SRE</option>
-                <option value="sales_revops">Sales &amp; RevOps</option>
+                <option value="wealth">Brokerage</option>
               </select>
             </label>
           </div>

@@ -25,11 +25,11 @@ export const DOMAIN_PACKS: readonly DomainPack[] = [
   {
     id: "wealth",
     path: "/wealth",
-    shortLabel: "Wealth",
-    label: "Wealth Advisory",
-    subtitle: "Customer 360 · TS + CCRE · NBA",
-    actorRole: "Customer Profile",
-    guardrailLabel: "CEP Advisory Guardrails Active",
+    shortLabel: "Brokerage",
+    label: "Brokerage",
+    subtitle: "Core CEP · Customer 360 · TS + CCRE · NBA",
+    actorRole: "Brokerage Client Profile",
+    guardrailLabel: "CEP Brokerage Guardrails Active",
     composerPlaceholder: "Ask a question...",
     dataSourceLabel: "Customer 360 (customer-profiles.json)",
     topics: [
@@ -88,6 +88,8 @@ export const DOMAIN_PACKS: readonly DomainPack[] = [
     ],
   },
 ] as const;
+
+export const ACTIVE_CEP_DOMAINS: readonly DomainPack[] = DOMAIN_PACKS.filter((p) => p.id === "wealth");
 
 export function getDomainPack(id: string | null | undefined): DomainPack {
   return DOMAIN_PACKS.find((p) => p.id === id) ?? DOMAIN_PACKS[0];

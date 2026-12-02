@@ -274,7 +274,7 @@ export function Composer({
       <AgentMentionMenu
         agents={matchedAgents}
         activeIndex={mentionIndex}
-        domainLabel={adminChat ? "All Domains" : (domainPack?.label ?? "Wealth Advisory")}
+        domainLabel={adminChat ? "All Domains" : (domainPack?.label ?? "Brokerage")}
         onPick={pickAgentMention}
       />
       <SlashCommandMenu commands={slashCommands} activeIndex={slashIndex} onPick={runSlashCommand} />

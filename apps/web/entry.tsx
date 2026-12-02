@@ -28,7 +28,7 @@ if (location.pathname === "/embed") {
   const personaParam = new URLSearchParams(location.search).get("personaId")?.trim();
   if (personaParam) {
     saveProfileSession(personaParam);
-    document.title = "Wealth Advisory";
+    document.title = "Brokerage";
     void fetch("/api/profile-session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -39,7 +39,7 @@ if (location.pathname === "/embed") {
   } else if (readProfileSession() === "") {
     location.replace("/login" + location.search);
   } else {
-    document.title = "Wealth Advisory";
+    document.title = "Brokerage";
     void import("./main");
   }
 } else if (isAdminPath(location.pathname) && location.pathname !== adminPaths.chat) {
@@ -75,7 +75,7 @@ if (location.pathname === "/embed") {
     if (readProfileSession() === "") saveProfileSession("demo-learner");
     document.title = `${getDomainPack(pathDomain).label}`;
   } else if (pathDomain === "wealth") {
-    document.title = "Wealth Advisory";
+    document.title = "Brokerage";
   }
   void import("./main");
 }

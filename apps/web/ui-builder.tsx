@@ -1313,15 +1313,9 @@ function UiWorkspace({ initial, customers }: {
                         setEdits((p) => ({ ...p, new: { ...blank(), name: "Order tracking",
                           description: "Check shipping progress and get an update when the delivery is confirmed.", experience: orderExperienceTemplate() } }));
                         setNewDomain("wealth"); select("new"); setTemplatesOpen(false);
-                      }}>Wealth · Order tracking experience</button>
+                      }}>Brokerage · Order tracking experience</button>
                     <button type="button" disabled={!initial.domains.includes("wealth")} onClick={() => { setEdits((p) => ({ ...p, new: starter() })); setNewDomain("wealth"); select("new"); setTemplatesOpen(false); }}>
-                      Wealth · Balance Comparison
-                    </button>
-                    <button type="button" disabled={!initial.domains.includes("it_ops")} onClick={() => { setEdits((p) => ({ ...p, new: itOpsStarter() })); setNewDomain("it_ops"); select("new"); setTemplatesOpen(false); }}>
-                      IT Ops · P1 Incident Card
-                    </button>
-                    <button type="button" disabled={!initial.domains.includes("sales_revops")} onClick={() => { setEdits((p) => ({ ...p, new: salesRevOpsStarter() })); setNewDomain("sales_revops"); select("new"); setTemplatesOpen(false); }}>
-                      Sales RevOps · Deal Desk Card
+                      Brokerage · Balance Comparison
                     </button>
                   </div>
                 )}

@@ -4,7 +4,7 @@ import { McpServerPanel } from "./mcp-server-panel";
 import "./agentic.css";
 import { useEffect, useState } from "react";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, Database, FlaskConical, Layers, MessageSquare, Play, Plug, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { DOMAIN_PACKS, getDomainPack, type DomainPackId } from "../../packages/contracts/domain-packs";
+import { ACTIVE_CEP_DOMAINS, getDomainPack, type DomainPackId } from "../../packages/contracts/domain-packs";
 import type { RecommendationProviderDescriptor } from "../../packages/contracts/recommendation-provider";
 import type { ConnectorEffect, ConnectorKind, ConnectorTestResult, ExternalConnector } from "../../packages/contracts/connector";
 import type { RecommendationDomain } from "../../packages/contracts/recommendation-provider";
@@ -238,8 +238,8 @@ function ToolSetupForm({ data, revision }: { data: ToolSetupView; revision?: str
   return <form noValidate onSubmit={(event) => { event.preventDefault(); void save(); }}>
     <div className="admin-heading">
       <div>
-        <h2>Wealth tools</h2>
-        <p>Save settings publishes the rules and workflow to Wealth chats. Open in chat uses a private copy of these settings.</p>
+        <h2>Brokerage tools</h2>
+        <p>Save settings publishes the rules and workflow to Brokerage chats. Open in chat uses a private copy of these settings.</p>
       </div>
       <div className="admin-save">
         <p role="status">{saveNotice || saveHint}</p>
@@ -1020,7 +1020,7 @@ export function AdminPage() {
 
       <nav className="admin-domain-bar" aria-label="Domain workspace">
         <div className="admin-domain-tabs" role="tablist" aria-label="Domains">
-          {DOMAIN_PACKS.map((pack) => (
+          {ACTIVE_CEP_DOMAINS.map((pack) => (
             <button
               key={pack.id}
               type="button"

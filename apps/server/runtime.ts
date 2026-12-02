@@ -733,11 +733,25 @@ export class Runtime implements IntegrationTaskRuntime {
       setup,
       { principalId: "preview", personaId: "demo-learner" },
     );
-    const catalog = await adapter.listContexts(AbortSignal.timeout(5000));
     const provider = this.recommendationRegistry.primaryEligibilityProvider("wealth");
+    let catalog: Awaited<ReturnType<typeof adapter.listContexts>>;
+    let remoteStatus: "connected" | "unreachable" | "local" = tsConfig.remoteEndpoint?.trim() ? "connected" : "local";
+    try {
+      catalog = await adapter.listContexts(AbortSignal.timeout(5000));
+    } catch {
+      remoteStatus = "unreachable";
+      const fallbackAdapter = adapterFromRecommendationProvider(provider, {
+        state: { scenarioId: host.defaultScenarioId, ordinal: 1 },
+        overrides: setup.treatmentOverrides,
+        ccreRules: setup.ccreRules,
+        suppressOnEvents: tsConfig.suppressOnEvents,
+      });
+      catalog = await fallbackAdapter.listContexts(AbortSignal.timeout(5000));
+    }
     return {
       providerId: provider?.id ?? "none",
       providerLabel: provider?.label ?? "No Recommendation Provider Registered",
+      remoteStatus,
       activeTopicCount: catalog.contexts.length,
       config: {
         topicProviderEnabled: setup.enabled.catalog,

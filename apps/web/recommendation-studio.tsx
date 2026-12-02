@@ -116,7 +116,7 @@ function blankRule(firstNs = "portfolio", firstAttr = "cash_usd", firstOp: PznOp
 
 export function RecommendationStudio() {
   const [workspace, setWorkspace] = useState<PznStudioWorkspaceState | null>(null);
-  const [studioMode, setStudioMode] = useState<"chat" | "classic">("classic");
+  const [studioMode, setStudioMode] = useState<"chat" | "classic">("chat");
   const [tab, setTab] = useState<StudioTab>("treatment_map");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -379,7 +379,7 @@ export function RecommendationStudio() {
               <MessageSquare size={13} /> Chat Studio
             </button>
             <button type="button" className="is-active" aria-pressed="true">
-              <Layers size={13} /> Classic Forms
+              <Layers size={13} /> Treatment Map &amp; Forms
             </button>
           </div>
         </div>

@@ -610,7 +610,7 @@ export function CapabilityLineageStudio() {
 
             {tab === "lineage" && (
               <div style={{ display: "inline-flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
-                {(["all", "wealth", "it_ops", "sales_revops"] as const).map((dom) => (
+                {(["all", "wealth"] as const).map((dom) => (
                   <button
                     key={dom}
                     type="button"
@@ -623,7 +623,7 @@ export function CapabilityLineageStudio() {
                       color: domainFilter === dom ? "#fff" : undefined,
                     }}
                   >
-                    {dom === "all" ? "All domains" : dom}
+                    {dom === "all" ? "All capabilities" : "Brokerage"}
                   </button>
                 ))}
                 <input

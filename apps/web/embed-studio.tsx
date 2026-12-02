@@ -229,9 +229,7 @@ export function EmbeddedAdvisor() {
             <label>
               <span>Default Domain Pack</span>
               <select value={domain} onChange={(e) => setDomain(e.target.value as CepEmbedDomain)}>
-                <option value="wealth">Wealth Advisory &amp; Trading</option>
-                <option value="it_ops">IT Operations &amp; SRE</option>
-                <option value="sales_revops">Sales RevOps &amp; Deal Desk</option>
+                <option value="wealth">Brokerage (Core CEP)</option>
               </select>
             </label>
             <label>
