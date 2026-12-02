@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { ArrowLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { ArrowLeft, PanelLeftClose, PanelLeftOpen, Sparkles } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import { AdminNavigation } from "./admin-navigation";
 import { resolveAdminLocation, withThreadParam } from "./admin-tenants";
@@ -47,6 +47,12 @@ export function AdminWorkspace() {
   const resolved = resolveAdminLocation(path, location.search);
   const isStandaloneDoc = resolved.isStandaloneDoc;
   const standaloneCrumb = path === adminPaths.architecture ? "Core Architecture" : "System Guide";
+
+  useEffect(() => {
+    if (path === adminPaths.recommendations) {
+      location.replace("/recommendations");
+    }
+  }, [path]);
 
   useEffect(() => {
     try {
@@ -105,12 +111,13 @@ export function AdminWorkspace() {
           >
             {sidebarCollapsed ? <PanelLeftOpen size={16} aria-hidden="true" /> : <PanelLeftClose size={16} aria-hidden="true" />}
           </button>
-          <span className="admin-topbar-tenant-pill">{resolved.tenant.label}</span>
+          <span className="admin-topbar-tenant-pill">Platform Admin</span>
           <span className="admin-topbar-crumb">/ {isStandaloneDoc ? standaloneCrumb : resolved.hub.label}</span>
         </div>
         <div className="admin-topbar-right">
           <ThemeToggle />
-          <a className="workspace-back" href={resolved.tenant.liveAppHref}><ArrowLeft size={16} aria-hidden="true" />{resolved.tenant.liveAppLabel}</a>
+          <a className="workspace-back" href="/recommendations"><Sparkles size={14} aria-hidden="true" />PZN App</a>
+          <a className="workspace-back" href="/chat"><ArrowLeft size={16} aria-hidden="true" />Brokerage</a>
         </div>
       </header>
 

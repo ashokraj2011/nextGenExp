@@ -244,7 +244,7 @@ export function Help() {
     <main className="help-width help-main">
       <div className="help-intro">
         <h1>How CEP &amp; sfield work</h1>
-        <p><strong>sfield</strong> (<code>@sfield/*</code>) is the standalone Governed Agent SDK powering CEP — enforcing zero-trust identity, closed tool schemas, TTL eligibility grants, HITL approvals, MCP federation, PII firewalling, OTel tracing, and durable storage. The Admin workspace is organized into <strong>2 mutually exclusive tenants</strong>: <strong>Brokerage (Core CEP)</strong> and <strong>Chat-First Recommendation Self-Service (PZN / TS)</strong>.</p>
+        <p><strong>sfield</strong> (<code>@sfield/*</code>) is the standalone Governed Agent SDK powering CEP — alongside <strong>smass</strong> (Data Modeling), <strong>sphoton</strong> (Declarative A2UI), and <strong>senergy</strong> (Token Metering &amp; User Budgets). Both <strong>Brokerage (/)</strong> and <strong>PZN Self-Service (/recommendations)</strong> run as standalone Use-Case Apps on top of this single Control Plane.</p>
       </div>
       <FullSequence25Section />
       <InteractionMap run={run} />
@@ -263,11 +263,11 @@ export function Help() {
               </div>
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
-            <a className="help-cp-card" href={adminPaths.recommendations}>
+            <a className="help-cp-card" href="/recommendations">
               <span className="help-entity-icon"><Sparkles size={17} aria-hidden="true" /></span>
               <div>
-                <strong>Chat-First Recommendation Self-Service (Tenant 2)</strong>
-                <p>Author Contexts, Enriched Content, TS Rules &amp; test live Treatment Resolver evaluations by chat.</p>
+                <strong>PZN Self-Service App (/recommendations)</strong>
+                <p>Standalone chat app to author Contexts, Enriched Content, TS Rules &amp; test live Treatment Resolver evaluations.</p>
               </div>
               <ArrowUpRight size={15} aria-hidden="true" />
             </a>
@@ -358,13 +358,13 @@ export function Help() {
         </div>
       </section>
       <section id="design-ownership" className="help-section" aria-labelledby="ownership-title">
-        <div className="help-section-heading"><h2 id="ownership-title">Two Mutually Exclusive Tenants</h2></div>
-        <p>Administration separates Core CEP from Recommendation Authoring into two independent, self-contained tenants — each with its own scoped Observe &amp; Settings views.</p>
+        <div className="help-section-heading"><h2 id="ownership-title">One Platform · Two Standalone Use-Case Apps</h2></div>
+        <p>Platform Administration configures the 4 core layers once; business experiences run as independent end-user apps on top.</p>
         <ol className="help-ownership">
-          <li><strong>Tenant 1 · Brokerage (Core CEP)</strong><span>Owns Customer 360, <code>smass</code> data models, <code>sfield</code> tools &amp; workflows, <code>sphoton</code> UI Studio, and Brokerage approvals.</span></li>
-          <li><strong>Tenant 2 · PZN / TS Self-Service</strong><span>Chat-first authoring for Contexts, Content Creator, Data Dictionary TS Rules, and live MID Treatment Resolver testing.</span></li>
-          <li><strong>Customer &amp; MID Scope</strong><span>Alice, Jordan, and Marcus each receive personalized, grant-verified cards hydrated from their own MID and snapshot.</span></li>
-          <li><strong>Session &amp; Thread</strong><span><code>sfield</code> preserves conversation history, TTL grants, and audit lineage across follow-ups and card clicks.</span></li>
+          <li><strong>Platform Control Plane (/admin)</strong><span>Configures <code>smass</code> data models, <code>sfield</code> tools/workflows, <code>sphoton</code> UI Studio, <code>senergy</code> token budgets, identity, and logs.</span></li>
+          <li><strong>Use-Case App 1 · Brokerage (/)</strong><span>Customer-facing Brokerage &amp; Financial Planning chat hydrated per MID with Customer 360, TS + CCRE, and signed actions.</span></li>
+          <li><strong>Use-Case App 2 · PZN Self-Service (/recommendations)</strong><span>Internal business-user chat app for authoring Contexts, Content, TS Rules, and testing live Treatment Resolver evaluations.</span></li>
+          <li><strong>Session, MID &amp; Energy Scope</strong><span><code>sfield</code> enforces TTL grants &amp; audit lineage while <code>senergy</code> meters per-user/MID tokens and daily request caps.</span></li>
         </ol>
         <a href={adminPaths.builder + "?view=library"}>Open the shared design library</a>
       </section>

@@ -275,7 +275,7 @@ export function FullSequence25Section() {
         </div>
         <nav className="help-step-contracts" aria-label="Configure runtime options">
           <a href={adminPaths.tools}>Configure in Tool Setup <ArrowUpRight size={14} aria-hidden="true" /></a>
-          <a href={adminPaths.recommendations}>Open PZN Chat Studio <ArrowUpRight size={14} aria-hidden="true" /></a>
+          <a href="/recommendations">Open PZN Self-Service App <ArrowUpRight size={14} aria-hidden="true" /></a>
         </nav>
       </div>
 

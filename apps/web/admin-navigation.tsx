@@ -10,10 +10,9 @@ import {
 } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 import {
-  ADMIN_TENANTS,
+  ADMIN_HUBS,
   resolveAdminLocation,
   withThreadParam,
-  type AdminTenant,
   type NavIcon,
 } from "./admin-tenants";
 
@@ -26,9 +25,9 @@ export function diagnosticHref(path: typeof adminPaths.logs | typeof adminPaths.
   return params.size ? path + "?" + params : path;
 }
 
-const liveWorkspaces: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
-  { label: "Brokerage Chat (/)", shortLabel: "Brokerage", path: "/", Icon: Landmark },
-  { label: "Recommendation Chat (/recommendations)", shortLabel: "PZN Chat", path: "/recommendations", Icon: Sparkles },
+const useCaseApps: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
+  { label: "Brokerage App (/)", shortLabel: "Brokerage", path: "/", Icon: Landmark },
+  { label: "PZN Self-Service App (/recommendations)", shortLabel: "PZN App", path: "/recommendations", Icon: Sparkles },
 ];
 
 const docDestinations: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
@@ -40,9 +39,6 @@ const docDestinations: readonly { label: string; shortLabel: string; path: strin
 export function AdminNavigation({ thread, collapsed = false }: { thread?: string; collapsed?: boolean }) {
   const [query, setQuery] = useState("");
   const resolved = resolveAdminLocation(location.pathname, location.search);
-  const [selectedTenantId, setSelectedTenantId] = useState<AdminTenant["id"]>(resolved.tenant.id);
-
-  const activeTenant = ADMIN_TENANTS.find((t) => t.id === selectedTenantId) ?? resolved.tenant;
   const isStandaloneDoc = resolved.isStandaloneDoc;
 
   const normalizedQuery = query.trim().toLowerCase();
@@ -50,20 +46,17 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
 
   const searchMatches = useMemo(() => {
     if (!filtering) return [];
-    const results: Array<{ tenantLabel: string; hubLabel: string; label: string; path: string; Icon: NavIcon }> = [];
-    for (const tenant of ADMIN_TENANTS) {
-      for (const hub of tenant.hubs) {
-        for (const tab of hub.tabs) {
-          const hay = `${tenant.label} ${hub.label} ${tab.label} ${tab.keywords} ${tab.path}`.toLowerCase();
-          if (hay.includes(normalizedQuery)) {
-            results.push({
-              tenantLabel: tenant.shortLabel,
-              hubLabel: hub.label,
-              label: tab.label,
-              path: tab.path,
-              Icon: tab.Icon,
-            });
-          }
+    const results: Array<{ hubLabel: string; label: string; path: string; Icon: NavIcon }> = [];
+    for (const hub of ADMIN_HUBS) {
+      for (const tab of hub.tabs) {
+        const hay = `${hub.label} ${tab.label} ${tab.keywords} ${tab.path}`.toLowerCase();
+        if (hay.includes(normalizedQuery)) {
+          results.push({
+            hubLabel: hub.label,
+            label: tab.label,
+            path: tab.path,
+            Icon: tab.Icon,
+          });
         }
       }
     }
@@ -73,36 +66,12 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
   const hrefFor = (path: string) => withThreadParam(path, thread);
 
   return (
-    <nav className="admin-navigation" aria-label="Administration">
-      {/* Strict 2-Tenant Mutually Exclusive Switcher */}
-      {!collapsed && (
-        <div className="admin-tenant-switcher" role="tablist" aria-label="Select tenant domain">
-          {ADMIN_TENANTS.map((tenant) => {
-            const Icon = tenant.Icon;
-            const isActive = activeTenant.id === tenant.id;
-            return (
-              <a
-                key={tenant.id}
-                href={tenant.defaultPath}
-                role="tab"
-                aria-selected={isActive}
-                className={"admin-tenant-btn" + (isActive ? " is-active" : "")}
-                onClick={() => setSelectedTenantId(tenant.id)}
-                title={tenant.tagline}
-              >
-                <Icon size={14} aria-hidden="true" />
-                <span>{tenant.shortLabel}</span>
-              </a>
-            );
-          })}
-        </div>
-      )}
-
+    <nav className="admin-navigation" aria-label="Platform Administration">
       {!collapsed && (
         <div className="admin-tenant-banner">
-          <span className="admin-tenant-badge">{activeTenant.badge}</span>
-          <strong>{activeTenant.label}</strong>
-          <small>{activeTenant.tagline}</small>
+          <span className="admin-tenant-badge">Platform Control Plane</span>
+          <strong>CEP Admin</strong>
+          <small>smass · sfield · sphoton · senergy</small>
         </div>
       )}
 
@@ -139,13 +108,13 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
                 const Icon = item.Icon;
                 return (
                   <a
-                    key={`${item.tenantLabel}-${item.path}`}
+                    key={item.path}
                     className="rail-link admin-nav-link"
                     href={hrefFor(item.path)}
                   >
                     <Icon size={15} aria-hidden="true" />
                     <span className="rail-label">
-                      {item.label} <small className="admin-nav-tenant-hint">· {item.tenantLabel}</small>
+                      {item.label} <small className="admin-nav-tenant-hint">· {item.hubLabel}</small>
                     </span>
                   </a>
                 );
@@ -154,7 +123,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
           )
         ) : collapsed ? (
           <div className="admin-nav-group-items">
-            {activeTenant.hubs.map((hub) => {
+            {ADMIN_HUBS.map((hub) => {
               const Icon = hub.Icon;
               const isCurrentHub = !isStandaloneDoc && resolved.hub.id === hub.id;
               return (
@@ -174,8 +143,8 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
           </div>
         ) : (
           <div className="admin-hub-list">
-            <div className="admin-nav-section-title">{activeTenant.shortLabel} Hubs</div>
-            {activeTenant.hubs.map((hub) => {
+            <div className="admin-nav-section-title">Control Plane</div>
+            {ADMIN_HUBS.map((hub) => {
               const Icon = hub.Icon;
               const isCurrentHub = !isStandaloneDoc && resolved.hub.id === hub.id;
               return (
@@ -188,7 +157,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
                   <Icon size={16} aria-hidden="true" />
                   <span className="admin-hub-copy">
                     <strong>{hub.label}</strong>
-                    <small>{hub.tabs.length > 1 ? `${hub.tabs.length} views` : "Chat-first studio"}</small>
+                    <small>{hub.tabs.length} views</small>
                   </span>
                 </a>
               );
@@ -202,7 +171,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
           {collapsed ? (
             <>
               <div className="admin-nav-divider" aria-hidden="true" />
-              {liveWorkspaces.map(({ label, path, Icon }) => (
+              {useCaseApps.map(({ label, path, Icon }) => (
                 <a key={path} className="rail-link admin-nav-link" href={path} aria-label={label} title={label}>
                   <Icon size={16} aria-hidden="true" />
                   <span className="rail-label">{label}</span>
@@ -225,9 +194,9 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
             </>
           ) : (
             <>
-              <div className="admin-nav-section-title">Live Apps</div>
+              <div className="admin-nav-section-title">Use-Case Apps</div>
               <div className="admin-workspace-grid">
-                {liveWorkspaces.map(({ label, shortLabel, path, Icon }) => (
+                {useCaseApps.map(({ label, shortLabel, path, Icon }) => (
                   <a key={path} className="admin-workspace-pill" href={path} title={label}>
                     <Icon size={13} aria-hidden="true" />
                     <span>{shortLabel}</span>
