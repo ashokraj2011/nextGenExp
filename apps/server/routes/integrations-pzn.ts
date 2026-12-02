@@ -37,6 +37,7 @@ import type { Runtime } from "../runtime";
 import { runSelfServicePznCopilot } from "../self-service-pzn-copilot";
 import type { SelfServicePznStore } from "../self-service-pzn-store";
 import { ApiError } from "../store";
+import { estimateTokensFromText, type SenergyEngine } from "../../../packages/senergy";
 
 export interface IntegrationsPznRouteDeps {
   req: IncomingMessage;
@@ -55,6 +56,7 @@ export interface IntegrationsPznRouteDeps {
   integrationTasks: IntegrationTaskStore;
   integrationService: IntegrationTaskService;
   selfServicePzn: SelfServicePznStore;
+  senergy?: SenergyEngine;
   demoMcp: (payload: unknown) => { status: number; headers: Record<string, string>; body?: unknown };
   json: (res: ServerResponse, data: unknown, status?: number) => void;
   body: <S extends z.ZodTypeAny>(req: IncomingMessage, schema: S, limit?: number) => Promise<z.output<S>>;
@@ -67,7 +69,7 @@ export async function handleIntegrationsAndPznRoutes(deps: IntegrationsPznRouteD
   const {
     req, res, resource, id, operation, method, principalId, inspectorEnabled,
     runtime, gateway, dataDir, approvalStore, publicationReviews, integrationTasks,
-    integrationService, selfServicePzn, demoMcp, json, body, requireOperator, enforceEvalGate,
+    integrationService, selfServicePzn, senergy, demoMcp, json, body, requireOperator, enforceEvalGate,
   } = deps;
 
   if (resource === "integrations" && inspectorEnabled) {
@@ -369,7 +371,24 @@ export async function handleIntegrationsAndPznRoutes(deps: IntegrationsPznRouteD
     }
     if (id === "copilot" && !operation && method === "POST") {
       const data = await body(req, pznCopilotRequestSchema, 48 * 1024);
-      json(res, await runSelfServicePznCopilot(data, selfServicePzn, {
+      const estIn = estimateTokensFromText(data.message) + 380;
+      const quota = senergy?.checkQuota({
+        tenantId: "recommendations",
+        userId: principalId,
+        estimatedTokens: estIn + 350,
+      });
+      if (quota && !quota.allowed) {
+        senergy?.recordUsage({
+          tenantId: "recommendations",
+          userId: principalId,
+          stage: "pzn_copilot",
+          inputTokens: estIn,
+          outputTokens: 0,
+          outcome: "denied",
+        });
+        throw new ApiError(429, "senergy_quota_exceeded", quota.reason ?? "Daily PZN energy/token budget exceeded.");
+      }
+      const response = await runSelfServicePznCopilot(data, selfServicePzn, {
         gateway,
         dataDir,
         requestApproval: (opName: string, args: Record<string, unknown>) => pznGate(opName, args),
@@ -378,7 +397,16 @@ export async function handleIntegrationsAndPznRoutes(deps: IntegrationsPznRouteD
             runtime.executePznTool<T>(principalId, toolRef, opName, payload)
           ),
         } : {}),
-      }));
+      });
+      senergy?.recordUsage({
+        tenantId: "recommendations",
+        userId: principalId,
+        stage: "pzn_copilot",
+        inputTokens: estIn,
+        outputTokens: estimateTokensFromText(response.reply) + 120,
+        outcome: quota?.action === "warn" ? "warned" : "allowed",
+      });
+      json(res, response);
       return true;
     }
   }

@@ -8,6 +8,7 @@ import { PznDecisionPlane } from "./pzn-decision-plane";
 import { runSketchToUi, sketchToUiRequestSchema } from "./sketch-to-ui";
 import { createStudioHandler } from "@sfield/studio";
 import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/admin-studio";
+import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
 import { handleCollaborationAndProtocolRoutes } from "./routes/collaboration";
 import { handleDomainsOpsSalesRoutes } from "./routes/domains-ops-sales";
 import { handleIntegrationsAndPznRoutes } from "./routes/integrations-pzn";
@@ -274,6 +275,7 @@ export async function startApp(options: Options) {
   };
   const widgetLibrary = widgetLibraries.wealth;
   const selfServicePzn = new SelfServicePznStore(options.dataDir);
+  const senergy = new SenergyEngine({ storagePath: join(options.dataDir, "senergy.json"), now });
   const pznDecisionPlane = new PznDecisionPlane();
   const experienceComposer = new ExperienceComposerEngine(
     undefined,
@@ -1329,7 +1331,7 @@ export async function startApp(options: Options) {
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
       omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
-      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, now, json, body, requireOperator, requireChatDomain,
+      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, senergy, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
     })) return;
     if (resource === "approvals" && id === "callback" && !operation && (method === "GET" || method === "POST")) {
@@ -1905,7 +1907,37 @@ export async function startApp(options: Options) {
         if (method === "POST" && operation === "turns") {
           const input = await body(req, messageBody);
           const fresh = store.conversation(conversation.id, conversation.principalId);
+          const persona = profileStore.findByPersonaId(fresh.personaId);
+          const estIn = estimateTokensFromText(input.message) + 450;
+          const estOut = 320;
+          const quota = senergy.checkQuota({
+            tenantId: "brokerage",
+            userId: principalId,
+            mid: persona?.syntheticMid,
+            estimatedTokens: estIn + estOut,
+          });
+          if (!quota.allowed) {
+            senergy.recordUsage({
+              tenantId: "brokerage",
+              userId: principalId,
+              mid: persona?.syntheticMid,
+              stage: "chat",
+              inputTokens: estIn,
+              outputTokens: 0,
+              outcome: "denied",
+            });
+            throw new ApiError(429, "senergy_quota_exceeded", quota.reason ?? "Daily energy/token budget exceeded.");
+          }
           const accepted = experience.submit(fresh, input.message, input.clientRequestId, "message", undefined, undefined, undefined, operator, principalId);
+          senergy.recordUsage({
+            tenantId: "brokerage",
+            userId: principalId,
+            mid: persona?.syntheticMid,
+            stage: "chat",
+            inputTokens: estIn,
+            outputTokens: estOut,
+            outcome: quota.action === "warn" ? "warned" : "allowed",
+          });
           if (accepted.turn.status === "working" && accepted.turn.progress === "accepted") {
             runtime?.captureTurnExchange(accepted.turnId, "submission", "POST " + url.pathname, input, accepted);
           }
@@ -1987,7 +2019,7 @@ export async function startApp(options: Options) {
     if (await handleIntegrationsAndPznRoutes({
       req, res, resource, id, operation, method, principalId, inspectorEnabled,
       runtime, gateway: options.gateway ?? null, dataDir: options.dataDir, approvalStore,
-      publicationReviews, integrationTasks, integrationService, selfServicePzn, demoMcp,
+      publicationReviews, integrationTasks, integrationService, selfServicePzn, senergy, demoMcp,
       json, body, requireOperator, enforceEvalGate,
     })) return;
     if (resource === "events" && !id && method === "POST") {

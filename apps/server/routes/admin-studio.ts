@@ -106,6 +106,7 @@ import { generateBoundUiLayoutWithLlm } from "../ui-layout-generator";
 import { figmaMcpProbeSchema, importDesignToSphoton, probeFigmaMcpServer, sphotonDesignImportSchema } from "../figma-mcp-import";
 import { goldenEvalInputSchema, goldenEvalRunRequestSchema, type GoldenEvalStore } from "../golden-eval-store";
 import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerStore } from "../agent-trigger-store";
+import { senergyBudgetPolicySchema, senergyEnforcementModeSchema, senergyStageSchema, type SenergyEngine } from "../../../packages/senergy";
 import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
 import { SFIELD_WORKFLOW_GRAMMAR_VERSION, sfieldWorkflowJsonSchema } from "../../../packages/contracts/workflow-grammar";
 import { treatmentOutcomeEventSchema } from "../../../packages/contracts/recommendation-provider";
@@ -242,6 +243,7 @@ export interface AdminStudioRouteDeps {
   proactiveStore?: ProactiveEventStore;
   goldenEvals?: GoldenEvalStore;
   agentTriggers?: AgentTriggerStore;
+  senergy?: SenergyEngine;
   now: () => number;
   json: (res: ServerResponse, data: unknown, status?: number) => void;
   body: <S extends z.ZodTypeAny>(req: IncomingMessage, schema: S, limit?: number) => Promise<z.output<S>>;
@@ -260,7 +262,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
     approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
-    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, now, json, body,
+    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, senergy, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
   } = deps;
@@ -1422,6 +1424,82 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     } catch (err) {
       throw new ApiError(400, "ts_outcome_error", err instanceof Error ? err.message : "Could not record TS outcome.");
     }
+  }
+  if (id === "senergy" && method === "GET") {
+    requireOperator();
+    if (!senergy) throw new ApiError(503, "senergy_unavailable", "senergy metering engine is not initialized.");
+    const tenantFilter = url.searchParams.get("tenant")?.trim() || undefined;
+    json(res, senergy.summarize(tenantFilter));
+    return true;
+  }
+  if (id === "senergy-config" && method === "POST") {
+    requireOperator();
+    if (!senergy) throw new ApiError(503, "senergy_unavailable", "senergy metering engine is not initialized.");
+    const patch = await body(req, z.object({ enforcementMode: senergyEnforcementModeSchema }).strict(), 8 * 1024);
+    senergy.updateConfig(patch);
+    json(res, senergy.summarize());
+    return true;
+  }
+  if (id === "senergy-policy" && method === "POST") {
+    requireOperator();
+    if (!senergy) throw new ApiError(503, "senergy_unavailable", "senergy metering engine is not initialized.");
+    const policy = await body(req, senergyBudgetPolicySchema, 16 * 1024);
+    senergy.upsertPolicy(policy);
+    json(res, senergy.summarize());
+    return true;
+  }
+  if (id === "senergy-policy-delete" && method === "POST") {
+    requireOperator();
+    if (!senergy) throw new ApiError(503, "senergy_unavailable", "senergy metering engine is not initialized.");
+    const { id: policyId } = await body(req, z.object({ id: z.string().trim().min(1).max(80) }).strict(), 4 * 1024);
+    const deleted = senergy.deletePolicy(policyId);
+    if (!deleted) throw new ApiError(400, "policy_delete_denied", "Cannot delete the default fallback policy or unknown policy.");
+    json(res, senergy.summarize());
+    return true;
+  }
+  if (id === "senergy-simulate" && method === "POST") {
+    requireOperator();
+    if (!senergy) throw new ApiError(503, "senergy_unavailable", "senergy metering engine is not initialized.");
+    const input = await body(
+      req,
+      z.object({
+        tenantId: z.string().trim().min(1).max(64).default("brokerage"),
+        userId: z.string().trim().min(1).max(120),
+        mid: z.string().trim().max(80).optional(),
+        model: z.string().trim().max(120).optional(),
+        stage: senergyStageSchema.optional(),
+        inputTokens: z.number().int().min(0).max(500_000).default(1200),
+        outputTokens: z.number().int().min(0).max(500_000).default(600),
+      }).strict(),
+      8 * 1024,
+    );
+    const check = senergy.checkQuota({
+      tenantId: input.tenantId,
+      userId: input.userId,
+      mid: input.mid,
+      estimatedTokens: input.inputTokens + input.outputTokens,
+      model: input.model,
+    });
+    const event = senergy.recordUsage({
+      tenantId: input.tenantId,
+      userId: input.userId,
+      mid: input.mid,
+      model: input.model,
+      stage: input.stage ?? "chat",
+      inputTokens: input.inputTokens,
+      outputTokens: check.allowed ? input.outputTokens : 0,
+      outcome: check.allowed ? (check.action === "warn" ? "warned" : "allowed") : "denied",
+    });
+    json(res, { check, event, summary: senergy.summarize() });
+    return true;
+  }
+  if (id === "senergy-reset" && method === "POST") {
+    requireOperator();
+    if (!senergy) throw new ApiError(503, "senergy_unavailable", "senergy metering engine is not initialized.");
+    const payload = await body(req, z.object({ subjectId: z.string().trim().max(120).optional() }).strict(), 4 * 1024);
+    const reset = senergy.resetUsage(payload.subjectId);
+    json(res, { ...reset, summary: senergy.summarize() });
+    return true;
   }
   if (id === "workflow-grammar" && method === "GET") {
     requireOperator();

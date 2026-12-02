@@ -21,6 +21,7 @@ import {
   TerminalSquare,
   UsersRound,
   Workflow,
+  Zap,
 } from "lucide-react";
 import { adminPaths, approvalChatHref } from "../../packages/contracts/admin-paths";
 
@@ -147,11 +148,12 @@ export const ADMIN_TENANTS: readonly AdminTenant[] = [
         id: "brokerage-settings",
         tenantId: "brokerage",
         label: "Settings & Security",
-        description: "Model gateway, workforce SSO / customer CIAM, vault secrets, and system config revisions.",
+        description: "Model gateway, senergy token budgets, workforce SSO / customer CIAM, vault secrets, and system config.",
         defaultPath: adminPaths.gateway,
         Icon: Shield,
         tabs: [
           { id: "gateway", label: "Model Gateway", path: adminPaths.gateway, Icon: Cpu, keywords: "llm openai copilot provider model" },
+          { id: "senergy", label: "senergy Budgets", path: adminPaths.senergy, Icon: Zap, keywords: "senergy s-energy token budget quota max requests day cost metering rate limit" },
           { id: "identity", label: "Identity & Vault", path: adminPaths.identity, Icon: Shield, keywords: "sso ciam rbac secrets oauth vault" },
           { id: "system", label: "System Config", path: adminPaths.system, Icon: HardDrive, keywords: "copilot chat revisions rollback bundle" },
         ],
@@ -191,6 +193,7 @@ export const ADMIN_TENANTS: readonly AdminTenant[] = [
         tabs: [
           { id: "pzn-logs", label: "Logs & Trace", path: `${adminPaths.logs}${REC_Q}`, Icon: FileText, keywords: "pzn ts logs trace audit evals" },
           { id: "pzn-gateway", label: "Model Gateway", path: `${adminPaths.gateway}${REC_Q}`, Icon: Cpu, keywords: "pzn llm model gateway" },
+          { id: "pzn-senergy", label: "senergy Budgets", path: `${adminPaths.senergy}${REC_Q}`, Icon: Zap, keywords: "pzn senergy s-energy token budget quota max requests day cost metering" },
           { id: "pzn-identity", label: "Identity & Vault", path: `${adminPaths.identity}${REC_Q}`, Icon: Shield, keywords: "pzn sso rbac vault secrets" },
           { id: "pzn-sfield", label: "sfield Studio", path: `${adminPaths.sfieldStudio}${REC_Q}`, Icon: Blocks, keywords: "pzn sfield studio runtime tools" },
         ],

@@ -1021,6 +1021,35 @@ export const api = {
       grammarVersion: string;
       schema: Record<string, unknown>;
     }>("/api/admin/workflow-grammar"),
+  senergySummary: (tenant?: string) =>
+    request<import("../../packages/senergy").SenergySummary>(
+      tenant ? `/api/admin/senergy?tenant=${encodeURIComponent(tenant)}` : "/api/admin/senergy",
+    ),
+  saveSenergyConfig: (patch: { enforcementMode: import("../../packages/senergy").SenergyEnforcementMode }) =>
+    request<import("../../packages/senergy").SenergySummary>("/api/admin/senergy-config", patch),
+  saveSenergyPolicy: (policy: import("../../packages/senergy").SenergyBudgetPolicy) =>
+    request<import("../../packages/senergy").SenergySummary>("/api/admin/senergy-policy", policy),
+  deleteSenergyPolicy: (id: string) =>
+    request<import("../../packages/senergy").SenergySummary>("/api/admin/senergy-policy-delete", { id }),
+  simulateSenergyUsage: (input: {
+    tenantId: string;
+    userId: string;
+    mid?: string;
+    model?: string;
+    stage?: import("../../packages/senergy").SenergyStage;
+    inputTokens: number;
+    outputTokens: number;
+  }) =>
+    request<{
+      check: import("../../packages/senergy").SenergyQuotaCheckResult;
+      event: import("../../packages/senergy").SenergyUsageEvent;
+      summary: import("../../packages/senergy").SenergySummary;
+    }>("/api/admin/senergy-simulate", input),
+  resetSenergyUsage: (subjectId?: string) =>
+    request<{ cleared: number; summary: import("../../packages/senergy").SenergySummary }>(
+      "/api/admin/senergy-reset",
+      subjectId ? { subjectId } : {},
+    ),
   workflowCopilot: (input: {
     message: string;
     currentWorkflow?: WorkflowDefinitionUpsertInput;
