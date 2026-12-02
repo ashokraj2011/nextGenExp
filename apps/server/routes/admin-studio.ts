@@ -108,6 +108,9 @@ import { goldenEvalInputSchema, goldenEvalRunRequestSchema, type GoldenEvalStore
 import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerStore } from "../agent-trigger-store";
 import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
 import { SFIELD_WORKFLOW_GRAMMAR_VERSION, sfieldWorkflowJsonSchema } from "../../../packages/contracts/workflow-grammar";
+import { treatmentOutcomeEventSchema } from "../../../packages/contracts/recommendation-provider";
+import { sfieldTools, toolVersion } from "../../../packages/contracts/tool-setup";
+import { adapterFromRecommendationProvider, listTsOutcomes } from "../../../packages/ts-adapter";
 import { runWorkflowCopilot, workflowCopilotRequestSchema } from "../workflow-copilot";
 import type { SelfServicePznStore } from "../self-service-pzn-store";
 import type { ProactiveEventStore } from "../proactive-engine";
@@ -1297,6 +1300,55 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
       return true;
     } catch (err) {
       throw new ApiError(404, "trigger_not_found", err instanceof Error ? err.message : "Trigger not found.");
+    }
+  }
+  if (id === "ts-pack" && method === "GET") {
+    requireOperator();
+    if (runtime) {
+      json(res, await runtime.describeTsToolPack());
+      return true;
+    }
+    const setup = store.toolSetup("wealth");
+    const provider = recommendationRegistry.primaryEligibilityProvider("wealth");
+    const adapter = adapterFromRecommendationProvider(provider, { state: { scenarioId: demo.defaultScenarioId, ordinal: 1 }, overrides: setup.treatmentOverrides, ccreRules: setup.ccreRules });
+    const catalog = await adapter.listContexts(AbortSignal.timeout(5000));
+    json(res, {
+      providerId: provider?.id ?? "none",
+      providerLabel: provider?.label ?? "No TS Provider Registered",
+      activeTopicCount: catalog.contexts.length,
+      topics: catalog.contexts.map((c) => ({ contextId: c.contextId, displayName: c.displayName, description: c.description })),
+      tools: [
+        { stage: 1, role: "Topic Provider", key: "catalog", toolRef: `${sfieldTools.catalog.id}@${toolVersion}`, label: sfieldTools.catalog.label, description: sfieldTools.catalog.description, effect: "read", enabled: setup.enabled.catalog },
+        { stage: 2, role: "Topic Propensity", key: "propensity", toolRef: `${sfieldTools.propensity.id}@${toolVersion}`, label: sfieldTools.propensity.label, description: sfieldTools.propensity.description, effect: "read", enabled: setup.enabled.propensity },
+        { stage: 3, role: "Treatment Selector", key: "selection", toolRef: `${sfieldTools.selection.id}@3.0.0`, label: sfieldTools.selection.label, description: sfieldTools.selection.description, effect: "read", enabled: setup.enabled.selection },
+        { stage: 4, role: "Outcome & Suppression", key: "outcome", toolRef: `${sfieldTools.outcome.id}@${toolVersion}`, label: sfieldTools.outcome.label, description: sfieldTools.outcome.description, effect: "write", enabled: setup.enabled.outcome ?? true },
+      ],
+      recentOutcomes: listTsOutcomes().slice(0, 15),
+    });
+    return true;
+  }
+  if (id === "ts-outcome" && method === "POST") {
+    const actor = requireOperator();
+    const event = await body(req, treatmentOutcomeEventSchema, 16 * 1024);
+    try {
+      if (runtime) {
+        const outcome = await runtime.recordTreatmentOutcome(actor, event);
+        json(res, {
+          outcome,
+          pack: await runtime.describeTsToolPack(),
+        });
+        return true;
+      }
+      const provider = recommendationRegistry.primaryEligibilityProvider("wealth");
+      const adapter = adapterFromRecommendationProvider(provider, { state: { scenarioId: demo.defaultScenarioId, ordinal: 1 } });
+      const recorded = await adapter.recordOutcome(event, AbortSignal.timeout(5000));
+      json(res, {
+        outcome: { ...recorded, sfieldRunId: "local_adapter", toolRef: `${sfieldTools.outcome.id}@${toolVersion}` },
+        pack: { recentOutcomes: listTsOutcomes().slice(0, 15) },
+      });
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "ts_outcome_error", err instanceof Error ? err.message : "Could not record TS outcome.");
     }
   }
   if (id === "workflow-grammar" && method === "GET") {

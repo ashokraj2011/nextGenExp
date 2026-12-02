@@ -6,9 +6,10 @@ import { recommendationArbitrateToolRef } from "../../packages/contracts/recomme
 import { sfieldTools, toolKeys, toolVersion, type ToolKey } from "../../packages/contracts/tool-setup";
 
 const usage = {
-  catalog: { caller: "App · Before intent selection", contract: "discovery", description: "Gets the active topics from the mock Treatment Selector." },
-  propensity: { caller: "App · Before intent selection", contract: "discovery", description: "Asks Treatment Selector for the customer’s scores for the active topics." },
-  selection: { caller: "App · Finds eligible treatments", contract: "treatment", description: "Gets eligible content, standalone actions and workflows from TS. After a click, sfield runs the registered tools for the selected reference." },
+  catalog: { caller: "TS 4-Tool Pack · Stage 1 (Topic Provider)", contract: "discovery", description: "Gets the authoritative active topics, contexts, and subcontexts from Treatment Selector before routing." },
+  propensity: { caller: "TS 4-Tool Pack · Stage 2 (Propensity)", contract: "discovery", description: "Asks Treatment Selector for the customer’s relevance scores across active topics." },
+  selection: { caller: "TS 4-Tool Pack · Stage 3 (Selection)", contract: "treatment", description: "Gets eligible content, standalone actions and workflows from TS. After a click, sfield runs the registered tools for the selected reference." },
+  outcome: { caller: "TS 4-Tool Pack · Stage 4 (Closed-Loop Outcome)", contract: "treatment", description: "Records impressions, clicks, dismissals, and workflow completions back to Treatment Selector for cross-channel fatigue and suppression." },
   balances: { caller: "Experience Composer", contract: "balance", description: "Looks up the customer’s sample balances." },
   glossary: { caller: "App · Creates a rule", contract: "glossary", description: "Lists the fields and comparisons you can use in a rule." },
   retirementAccounts: { caller: "sfield · Reads account records", contract: "retirement-accounts", description: "Lists retirement accounts for the signed-in member and reads the designation on the account selected from the chat." },

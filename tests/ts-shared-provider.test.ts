@@ -5,14 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startApp } from "../apps/server/http";
+import { testClient } from "./client";
+import { startTestPreview } from "./preview";
 import { sfieldTools } from "../packages/contracts/tool-setup";
 import { createTreatmentSelectorProvider, RecommendationArbitrator } from "../packages/recommendations";
-import { createDefaultTsAdapterFactory, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, RemoteTsAdapter } from "../packages/ts-adapter";
+import { clearTsOutcomeLedger, createDefaultTsAdapterFactory, createRemoteTsAdapterFactory, createTreatmentSelectorRecommendationProvider, RemoteTsAdapter } from "../packages/ts-adapter";
 
 test("TS is categorized as a recommendation_provider tool and apps/server has zero direct FixtureTsAdapter instantiations", async () => {
   assert.equal(sfieldTools.selection.category, "recommendation_provider");
   assert.equal(sfieldTools.catalog.category, "recommendation_provider");
   assert.equal(sfieldTools.propensity.category, "recommendation_provider");
+  assert.equal(sfieldTools.outcome.category, "recommendation_provider");
   assert.equal(sfieldTools.portfolio.category, "data_read");
 
   const arbitrator = new RecommendationArbitrator([
@@ -219,5 +222,63 @@ test("CEP runs cleanly with ZERO recommendation providers (no TS installed) and 
   } finally {
     await customApp.close();
     await rm(customDataDir, { recursive: true, force: true });
+  }
+});
+
+test("4-Tool TS sfield Pack exposes Topic Provider -> Propensity -> Selection -> Outcome & enforces closed-loop suppression", async () => {
+  clearTsOutcomeLedger();
+  const preview = await startTestPreview();
+
+  try {
+    const client = await testClient(preview.url);
+
+    // 1. Inspect the 4-Tool TS sfield Pack
+    const pack = await client.request<{
+      activeTopicCount: number;
+      tools: Array<{ stage: number; role: string; toolRef: string; enabled: boolean }>;
+      topics: Array<{ contextId: string }>;
+    }>("/api/admin/ts-pack", undefined, 200);
+    assert.equal(pack.tools.length, 4);
+    assert.equal(pack.tools[0].role, "Topic Provider");
+    assert.equal(pack.tools[0].toolRef, "contexts.list@1.0.0");
+    assert.equal(pack.tools[1].role, "Topic Propensity");
+    assert.equal(pack.tools[1].toolRef, "propensity.context.score@1.0.0");
+    assert.equal(pack.tools[2].role, "Treatment Selector");
+    assert.equal(pack.tools[3].role, "Outcome & Suppression");
+    assert.equal(pack.tools[3].toolRef, "treatments.outcome.record@1.0.0");
+    assert.ok(pack.activeTopicCount >= 1);
+
+    // 2. Confirm Marcus initially receives fund_account in pending-actions
+    const before = await client.request<Array<{ contentId: string }>>("/api/workspace/demo-new-account/pending-actions", undefined, 200);
+    assert.ok(before.some((item) => item.contentId === "fund_account"));
+
+    // 3. Record a closed-loop workflow_completed outcome through sfield's treatments.outcome.record@1.0.0 tool
+    const outBody = await client.request<{
+      outcome: { recorded: boolean; suppressed: boolean; sfieldRunId: string; toolRef: string };
+      pack: { recentOutcomes: Array<{ treatmentId: string }> };
+    }>(
+      "/api/admin/ts-outcome",
+      {
+        mid: "DEMO-MID-1003",
+        contextId: "pending-actions",
+        treatmentId: "fund_account",
+        event: "workflow_completed",
+        channel: "chat",
+        note: "Marcus completed funding preview",
+      },
+      200,
+    );
+    assert.equal(outBody.outcome.recorded, true);
+    assert.equal(outBody.outcome.suppressed, true);
+    assert.equal(outBody.outcome.toolRef, "treatments.outcome.record@1.0.0");
+    assert.ok(outBody.outcome.sfieldRunId.length > 0 && outBody.outcome.sfieldRunId !== "local_adapter");
+    assert.ok(outBody.pack.recentOutcomes.some((o) => o.treatmentId === "fund_account"));
+
+    // 4. Verify TS immediately suppresses fund_account on subsequent pending-actions check!
+    const after = await client.request<Array<{ contentId: string }>>("/api/workspace/demo-new-account/pending-actions", undefined, 200);
+    assert.ok(!after.some((item) => item.contentId === "fund_account"), "Expected fund_account to be suppressed after workflow_completed outcome");
+  } finally {
+    clearTsOutcomeLedger();
+    await preview.close();
   }
 });

@@ -910,6 +910,45 @@ export const api = {
     request<{ view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-delete", { id }),
   runAgentTrigger: (id: string, payload?: { personaId?: string; summary?: string; payload?: Record<string, unknown> }) =>
     request<{ run: import("../server/agent-trigger-store").AgentTriggerRunRecord; view: import("../server/agent-trigger-store").AgentTriggersView }>("/api/admin/agent-triggers-run", { id, ...payload }),
+  tsToolPack: () =>
+    request<{
+      providerId: string;
+      providerLabel: string;
+      activeTopicCount: number;
+      topics: Array<{ contextId: string; displayName: string; description?: string }>;
+      tools: Array<{
+        stage: number;
+        role: string;
+        key: string;
+        toolRef: string;
+        label: string;
+        description: string;
+        effect: "read" | "write";
+        enabled: boolean;
+      }>;
+      recentOutcomes: Array<import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult>;
+    }>("/api/admin/ts-pack"),
+  recordTsOutcome: (event: import("../../packages/contracts/recommendation-provider").TreatmentOutcomeEvent) =>
+    request<{
+      outcome: import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult & { sfieldRunId: string; toolRef: string };
+      pack: {
+        providerId: string;
+        providerLabel: string;
+        activeTopicCount: number;
+        topics: Array<{ contextId: string; displayName: string; description?: string }>;
+        tools: Array<{
+          stage: number;
+          role: string;
+          key: string;
+          toolRef: string;
+          label: string;
+          description: string;
+          effect: "read" | "write";
+          enabled: boolean;
+        }>;
+        recentOutcomes: Array<import("../../packages/contracts/recommendation-provider").TreatmentOutcomeResult>;
+      };
+    }>("/api/admin/ts-outcome", event),
   workflowGrammar: () =>
     request<{
       grammarVersion: string;

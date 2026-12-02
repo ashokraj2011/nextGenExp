@@ -45,10 +45,16 @@ import {
   recommendationArbitrateToolId,
   recommendationArbitrateToolRef,
   recommendationArbitrateToolVersion,
+  treatmentOutcomeEventSchema,
+  treatmentOutcomeInputJsonSchema,
+  treatmentOutcomeResultJsonSchema,
+  treatmentOutcomeResultSchema,
   type RecommendationArbitrateResult,
   type RecommendationDomain,
   type RecommendationProvider,
   type RecommendationProviderDescriptor,
+  type TreatmentOutcomeEvent,
+  type TreatmentOutcomeResult,
 } from "../../packages/contracts/recommendation-provider";
 import {
   emotionalAssessmentJsonSchema,
@@ -118,7 +124,7 @@ export {
   domainWriteToolRef,
   domainWriteToolVersion,
 };
-import { activeContextCatalog, adapterFromRecommendationProvider, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, type ContextScoresRequest, type FixtureState } from "../../packages/ts-adapter";
+import { activeContextCatalog, adapterFromRecommendationProvider, createTreatmentSelectorRecommendationProvider, fixtureEligibleSets, listTsOutcomes, type ContextScoresRequest, type FixtureState } from "../../packages/ts-adapter";
 import { nextStepContext, workspaceFundingContext, type WorkspaceNextStep } from "../../packages/contracts/workspace";
 import { beneficiaryReviewWorkflow, workflowDefinition } from "../../packages/contracts/customer-workflows";
 import { nextStepRecommendation, workflowOfferSource } from "./funding-offer";
@@ -140,6 +146,7 @@ const toolRefs = {
   catalog: `${sfieldTools.catalog.id}@${toolVersion}`,
   propensity: `${sfieldTools.propensity.id}@${toolVersion}`,
   selection: `${sfieldTools.selection.id}@${toolVersion}`,
+  outcome: `${sfieldTools.outcome.id}@${toolVersion}`,
   recommendations: `${sfieldTools.selection.id}@${treatmentRecommendationsVersion}`,
   decisions: `${sfieldTools.selection.id}@${treatmentDecisionVersion}`,
   balances: `${sfieldTools.balances.id}@${toolVersion}`,
@@ -383,6 +390,7 @@ export class Runtime implements IntegrationTaskRuntime {
               || action === connectorInvokeToolId
               || action === pznDataDictionaryToolId
               || action === pznRuleMetadataToolId
+              || action === sfieldTools.outcome.id
             ))
             || action.startsWith("int.")
           );
@@ -674,6 +682,105 @@ export class Runtime implements IntegrationTaskRuntime {
 
   recommendationProviderDescriptors(): RecommendationProviderDescriptor[] {
     return this.buildArbitrator().descriptors();
+  }
+
+  async recordTreatmentOutcome(
+    principalId: string,
+    event: TreatmentOutcomeEvent,
+    signal?: AbortSignal,
+  ): Promise<TreatmentOutcomeResult & { sfieldRunId: string; toolRef: string }> {
+    const validated = treatmentOutcomeEventSchema.parse(event);
+    const scope = await this.sf.executions.open({
+      principal: principalFor(principalId),
+      purpose: "pzn-treatment-outcome",
+      preset: "bounded_auto",
+      budget: { maxToolCalls: 1 },
+    });
+    try {
+      const exec = await scope.registry.execute(
+        toolRefs.outcome,
+        {
+          mid: validated.mid,
+          contextId: validated.contextId,
+          treatmentId: validated.treatmentId,
+          event: validated.event,
+          channel: validated.channel,
+          ...(validated.note ? { note: validated.note } : {}),
+        },
+        { signal: signal ?? AbortSignal.timeout(5000) },
+      );
+      if (exec.status !== "succeeded" || !exec.output) {
+        throw new Error(exec.error?.message ?? "TS outcome recording failed.");
+      }
+      const parsed = treatmentOutcomeResultSchema.parse(exec.output);
+      return { ...parsed, sfieldRunId: scope.id, toolRef: toolRefs.outcome };
+    } finally {
+      await scope.close();
+    }
+  }
+
+  async describeTsToolPack() {
+    const setup = this.store.toolSetup("wealth");
+    const adapter = this.treatmentAdapter(
+      { scenarioId: host.defaultScenarioId, ordinal: 1 },
+      setup,
+      { principalId: "preview", personaId: "demo-learner" },
+    );
+    const catalog = await adapter.listContexts(AbortSignal.timeout(5000));
+    const provider = this.recommendationRegistry.primaryEligibilityProvider("wealth");
+    return {
+      providerId: provider?.id ?? "none",
+      providerLabel: provider?.label ?? "No TS Provider Registered",
+      activeTopicCount: catalog.contexts.length,
+      topics: catalog.contexts.map((c) => ({
+        contextId: c.contextId,
+        displayName: c.displayName,
+        description: c.description,
+      })),
+      tools: [
+        {
+          stage: 1,
+          role: "Topic Provider",
+          key: "catalog",
+          toolRef: toolRefs.catalog,
+          label: sfieldTools.catalog.label,
+          description: sfieldTools.catalog.description,
+          effect: "read" as const,
+          enabled: setup.enabled.catalog,
+        },
+        {
+          stage: 2,
+          role: "Topic Propensity",
+          key: "propensity",
+          toolRef: toolRefs.propensity,
+          label: sfieldTools.propensity.label,
+          description: sfieldTools.propensity.description,
+          effect: "read" as const,
+          enabled: setup.enabled.propensity,
+        },
+        {
+          stage: 3,
+          role: "Treatment Selector",
+          key: "selection",
+          toolRef: `${sfieldTools.selection.id}@${treatmentDecisionVersion}`,
+          label: sfieldTools.selection.label,
+          description: sfieldTools.selection.description,
+          effect: "read" as const,
+          enabled: setup.enabled.selection,
+        },
+        {
+          stage: 4,
+          role: "Outcome & Suppression",
+          key: "outcome",
+          toolRef: toolRefs.outcome,
+          label: sfieldTools.outcome.label,
+          description: sfieldTools.outcome.description,
+          effect: "write" as const,
+          enabled: setup.enabled.outcome ?? true,
+        },
+      ],
+      recentOutcomes: listTsOutcomes().slice(0, 15),
+    };
   }
 
   async arbitrateRecommendations(
@@ -1297,6 +1404,36 @@ export class Runtime implements IntegrationTaskRuntime {
         inputs: treatmentInputSchema, outputs: treatmentDecisionResultSchema,
         handler: async (input, ctx) => (await this.selectTreatment(input, ctx)).decision,
       }, treatmentDecisionVersion),
+      defineTool({
+        id: sfieldTools.outcome.id,
+        version: toolVersion,
+        description: sfieldTools.outcome.description,
+        resource: { type: "treatment_outcome", id: { ref: "inputs.treatmentId" } },
+        inputs: treatmentOutcomeInputJsonSchema,
+        outputs: treatmentOutcomeResultJsonSchema,
+        policy: {
+          action: sfieldTools.outcome.id,
+          effect: "write",
+          requiresApproval: false,
+          maxAttempts: 1,
+          timeoutMs: 5_000,
+          classification: "public",
+          maxOutputBytes: 16_000,
+        },
+        handler: async (raw, ctx) => {
+          const event = treatmentOutcomeEventSchema.parse(raw);
+          const setup = this.store.toolSetup("wealth");
+          if (setup.enabled.outcome === false) {
+            throw new ToolError("TS_OUTCOME_DISABLED", "TS Outcome & Suppression tool is disabled in Tool Setup.");
+          }
+          const adapter = this.treatmentAdapter(
+            { scenarioId: host.defaultScenarioId, ordinal: 1 },
+            setup,
+            { principalId: ctx.principal.subjectId, personaId: "demo-learner" },
+          );
+          return adapter.recordOutcome(event, ctx.signal);
+        },
+      }),
       read("fundingOptions", {
         inputs: fundingReadInputSchema, outputs: fundingOptionsResultSchema,
         handler: async ({ turnRef }, ctx) => {

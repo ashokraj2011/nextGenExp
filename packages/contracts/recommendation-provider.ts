@@ -173,6 +173,67 @@ export interface RecommendationEligibilityRequest {
   overrideCashCents?: number;
 }
 
+export const treatmentOutcomeEventTypeSchema = z.enum([
+  "impression",
+  "click",
+  "dismissed",
+  "workflow_started",
+  "workflow_completed",
+]);
+export type TreatmentOutcomeEventType = z.infer<typeof treatmentOutcomeEventTypeSchema>;
+
+export const treatmentOutcomeEventSchema = z.object({
+  mid: z.string().trim().min(1).max(80),
+  contextId: z.string().trim().min(1).max(80),
+  treatmentId: z.string().trim().min(1).max(120),
+  event: treatmentOutcomeEventTypeSchema,
+  channel: z.enum(["chat", "workspace", "proactive", "admin_preview"]).default("chat"),
+  note: z.string().trim().max(240).optional(),
+}).strict();
+export type TreatmentOutcomeEvent = z.infer<typeof treatmentOutcomeEventSchema>;
+
+export const treatmentOutcomeResultSchema = z.object({
+  recorded: z.boolean(),
+  outcomeId: z.string().trim().min(1).max(120),
+  suppressed: z.boolean(),
+  mid: z.string(),
+  contextId: z.string(),
+  treatmentId: z.string(),
+  event: treatmentOutcomeEventTypeSchema,
+  recordedAt: z.string(),
+}).strict();
+export type TreatmentOutcomeResult = z.infer<typeof treatmentOutcomeResultSchema>;
+
+export const treatmentOutcomeInputJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["mid", "contextId", "treatmentId", "event"],
+  properties: {
+    mid: { type: "string", minLength: 1, maxLength: 80 },
+    contextId: { type: "string", minLength: 1, maxLength: 80 },
+    treatmentId: { type: "string", minLength: 1, maxLength: 120 },
+    event: { type: "string", enum: ["impression", "click", "dismissed", "workflow_started", "workflow_completed"] },
+    channel: { type: "string", enum: ["chat", "workspace", "proactive", "admin_preview"] },
+    note: { type: "string", maxLength: 240 },
+  },
+} as const;
+
+export const treatmentOutcomeResultJsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["recorded", "outcomeId", "suppressed", "mid", "contextId", "treatmentId", "event", "recordedAt"],
+  properties: {
+    recorded: { type: "boolean" },
+    outcomeId: { type: "string" },
+    suppressed: { type: "boolean" },
+    mid: { type: "string" },
+    contextId: { type: "string" },
+    treatmentId: { type: "string" },
+    event: { type: "string", enum: ["impression", "click", "dismissed", "workflow_started", "workflow_completed"] },
+    recordedAt: { type: "string" },
+  },
+} as const;
+
 export interface RecommendationProvider {
   readonly id: string;
   readonly label: string;
@@ -188,4 +249,6 @@ export interface RecommendationProvider {
   selectEligible?(scope: RecommendationEligibilityScope, request: RecommendationEligibilityRequest, signal?: AbortSignal): Promise<unknown>;
   /** Optional: return normalized v3 recommendations for multi-step agentic execution. */
   selectRecommendations?(scope: RecommendationEligibilityScope, request: RecommendationEligibilityRequest, signal?: AbortSignal): Promise<unknown>;
+  /** Optional: record a closed-loop outcome (impression, click, dismissed, workflow_completed) back to the provider for fatigue/suppression. */
+  recordOutcome?(scope: RecommendationEligibilityScope, event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult>;
 }

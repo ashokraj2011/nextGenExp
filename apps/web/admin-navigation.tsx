@@ -86,6 +86,7 @@ const adminSections: readonly NavSection[] = [
 
 const workspaceDestinations: readonly { label: string; shortLabel: string; path: string; Icon: NavIcon }[] = [
   { label: "Wealth (/wealth)", shortLabel: "Wealth", path: "/wealth", Icon: Landmark },
+  { label: "Recommendations (/recommendations)", shortLabel: "PZN Chat", path: "/recommendations", Icon: GitBranch },
   { label: "IT Ops (/it-ops)", shortLabel: "IT Ops", path: "/it-ops", Icon: Activity },
   { label: "RevOps (/revops)", shortLabel: "RevOps", path: "/revops", Icon: Briefcase },
   { label: "Integrations (/integrations)", shortLabel: "Integrations", path: "/integrations", Icon: Plug },

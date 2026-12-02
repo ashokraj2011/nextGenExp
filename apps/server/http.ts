@@ -1225,7 +1225,18 @@ export async function startApp(options: Options) {
       }
       if (operation === "dismiss-nba" && method === "POST") {
         const { nbaId } = await body(req, z.object({ nbaId: z.string().regex(/^nba_[a-z0-9_]{3,40}$/) }).strict());
-        return json(res, { dismissed: customer360.dismiss(principalId, personaId, nbaId) });
+        const dismissed = customer360.dismiss(principalId, personaId, nbaId);
+        if (runtime) {
+          void runtime.recordTreatmentOutcome(principalId, {
+            mid: workspacePersona.syntheticMid,
+            contextId: "*",
+            treatmentId: nbaId,
+            event: "dismissed",
+            channel: "workspace",
+            note: "Dismissed by customer in workspace",
+          }).catch(() => {});
+        }
+        return json(res, { dismissed });
       }
       if (operation === "apply-bindings" && method === "POST") {
         const { updates } = await body(req, z.object({

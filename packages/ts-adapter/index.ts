@@ -18,7 +18,12 @@ import { scoreContexts } from "./propensity";
 import { normalizeRecommendations, type Recommendation, type TreatmentV3 } from "./recommendations";
 import { getActiveSelfServicePznProvider, pznTextContentToCatalogEntry } from "../recommendations/self-service-engine";
 import { createTreatmentSelectorProvider } from "../recommendations";
-import type { RecommendationEligibilityScope, RecommendationProvider } from "../contracts/recommendation-provider";
+import type {
+  RecommendationEligibilityScope,
+  RecommendationProvider,
+  TreatmentOutcomeEvent,
+  TreatmentOutcomeResult,
+} from "../contracts/recommendation-provider";
 import agenticRecommendations from "../../fixtures/agentic-recommendations.json";
 
 const rejectionSchema = z.object({
@@ -82,6 +87,40 @@ export interface TsAdapter {
   getRankedEligibleIds(request: TreatmentRequest, signal?: AbortSignal): Promise<string[]>;
   selectEligibleContent(request: TreatmentRequest, signal?: AbortSignal): Promise<TreatmentSelectionResult>;
   selectRecommendations(request: TreatmentRequest, signal?: AbortSignal): Promise<TreatmentRecommendationsResult>;
+  recordOutcome(event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult>;
+}
+
+const tsOutcomeLedger: TreatmentOutcomeResult[] = [];
+const SUPPRESSING_EVENTS = new Set(["dismissed", "workflow_completed"]);
+
+export function recordTsOutcome(event: TreatmentOutcomeEvent): TreatmentOutcomeResult {
+  const entry: TreatmentOutcomeResult = {
+    recorded: true,
+    outcomeId: `ts_out_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    suppressed: SUPPRESSING_EVENTS.has(event.event),
+    mid: event.mid,
+    contextId: event.contextId,
+    treatmentId: event.treatmentId,
+    event: event.event,
+    recordedAt: new Date().toISOString(),
+  };
+  tsOutcomeLedger.unshift(entry);
+  if (tsOutcomeLedger.length > 200) tsOutcomeLedger.length = 200;
+  return entry;
+}
+
+export function listTsOutcomes(mid?: string): TreatmentOutcomeResult[] {
+  return mid ? tsOutcomeLedger.filter((o) => o.mid === mid) : [...tsOutcomeLedger];
+}
+
+export function clearTsOutcomeLedger(): void {
+  tsOutcomeLedger.length = 0;
+}
+
+function findSuppressingOutcome(mid: string, contextId: string, treatmentId: string): TreatmentOutcomeResult | undefined {
+  return tsOutcomeLedger.find(
+    (o) => o.suppressed && o.mid === mid && o.treatmentId === treatmentId && (o.contextId === contextId || o.contextId === "*"),
+  );
 }
 
 export type TsAdapterContext = {
@@ -215,6 +254,13 @@ export class RemoteTsAdapter implements TsAdapter {
     const response: TreatmentV3 = { schemaVersion: "3.0", recommendations };
     return { ...selection, response };
   }
+
+  async recordOutcome(event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult> {
+    return this.requestJson<TreatmentOutcomeResult>("/outcomes", {
+      method: "POST",
+      body: JSON.stringify(event),
+    }, signal);
+  }
 }
 
 export function createRemoteTsAdapterFactory(options: RemoteTsAdapterOptions): TsAdapterFactory {
@@ -269,6 +315,7 @@ export function createTreatmentSelectorRecommendationProvider(
     scoreContexts: (scope, request, signal) => factory(scopeToTsContext(scope)).getContextScores(request, signal),
     selectEligible: (scope, request, signal) => factory(scopeToTsContext(scope)).selectEligibleContent(request, signal),
     selectRecommendations: (scope, request, signal) => factory(scopeToTsContext(scope)).selectRecommendations(request, signal),
+    recordOutcome: (scope, event, signal) => factory(scopeToTsContext(scope)).recordOutcome(event, signal),
   };
 }
 
@@ -325,6 +372,12 @@ export function adapterFromRecommendationProvider(
         ...selection,
         response: { schemaVersion: "3.0", recommendations: normalizeRecommendations(selection.decision) },
       };
+    },
+    async recordOutcome(event, signal) {
+      if (provider?.recordOutcome) {
+        return await provider.recordOutcome(scope, event, signal);
+      }
+      return recordTsOutcome(event);
     },
   };
 }
@@ -514,9 +567,23 @@ export class FixtureTsAdapter implements TsAdapter {
           };
         });
         // Published eligibility is the outer limit. An attached rule can only narrow that set.
+        const suppressedFromPublished: MockCcreEvaluation["results"] = [];
+        const unsuppressedIds = contentIds.filter((contentId) => {
+          const hit = findSuppressingOutcome(mid, context, contentId);
+          if (hit) {
+            suppressedFromPublished.push({
+              name: "TS Closed-Loop Outcome Suppression",
+              contentId,
+              outcome: "excluded",
+              reason: `Suppressed by TS outcome "${hit.event}" (${hit.outcomeId})`,
+            });
+            return false;
+          }
+          return true;
+        });
         const overlay = activeRules.filter((rule) => this.ccreRules.some((r) =>
           r.scenarioId === rule.scenarioId && r.contextId === context && r.contentId === rule.contentId));
-        const evaluated = await evaluate(contentIds, overlay, evalResult.workflowMatches, evalResult.contextGatePassed);
+        const evaluated = await evaluate(unsuppressedIds, overlay, evalResult.workflowMatches, evalResult.contextGatePassed);
         return {
           ...evaluated,
           renderedEntries: evalResult.eligibleContents.flatMap((card) => {
@@ -525,7 +592,7 @@ export class FixtureTsAdapter implements TsAdapter {
             const entry = pznTextContentToCatalogEntry({ ...template, headline: card.headline, body: card.renderedBody });
             return [{ ...entry, sourceRef: `${entry.sourceRef}@${context}:v${selfServicePub.version}` }];
           }),
-          ccre: { beforeRules, results: [...ccreResults, ...(evaluated.ccre?.results ?? [])],
+          ccre: { beforeRules, results: [...ccreResults, ...suppressedFromPublished, ...(evaluated.ccre?.results ?? [])],
             fundingCheck: evaluated.ccre?.fundingCheck ?? publishedFundingCheck },
         };
       }
@@ -539,7 +606,38 @@ export class FixtureTsAdapter implements TsAdapter {
     if (override?.mode === "timeout" || fixture?.error) throw new TreatmentSelectorTimeout();
     let ids = override?.mode === "empty" ? [] : (override?.contentIds ?? fixture?.eligible ?? tsFixtures.base[context]);
     if (!override && !fixture && context === "next-step" && this.fundingStatus === "funded") ids = [...ids, "account_first_deposit_complete"];
-    return { ...await evaluate(ids, activeRules), renderedEntries: undefined };
+    const suppressedResults: MockCcreEvaluation["results"] = [];
+    ids = ids.filter((contentId) => {
+      const hit = findSuppressingOutcome(mid, context, contentId);
+      if (hit) {
+        suppressedResults.push({
+          name: "TS Closed-Loop Outcome Suppression",
+          contentId,
+          outcome: "excluded",
+          reason: `Suppressed by TS outcome "${hit.event}" (${hit.outcomeId})`,
+        });
+        return false;
+      }
+      return true;
+    });
+    const evaluated = await evaluate(ids, activeRules);
+    if (suppressedResults.length > 0) {
+      return {
+        ...evaluated,
+        ccre: {
+          beforeRules: [...(evaluated.ccre?.beforeRules ?? []), ...suppressedResults.map((r) => r.contentId)],
+          results: [...(evaluated.ccre?.results ?? []), ...suppressedResults],
+          fundingCheck: evaluated.ccre?.fundingCheck,
+        },
+        renderedEntries: undefined,
+      };
+    }
+    return { ...evaluated, renderedEntries: undefined };
+  }
+
+  async recordOutcome(event: TreatmentOutcomeEvent, signal?: AbortSignal): Promise<TreatmentOutcomeResult> {
+    signal?.throwIfAborted();
+    return recordTsOutcome(event);
   }
 
   async selectRecommendations(request: TreatmentRequest, signal?: AbortSignal) {

@@ -3,7 +3,7 @@ import { ArrowRight, Eye, ShieldCheck, Sparkles } from "lucide-react";
 import { adminPaths } from "../../packages/contracts/admin-paths";
 
 export type DiagramAudience = "general" | "architect" | "developer";
-type FlowFilter = "all" | "read" | "write" | "stream" | "design";
+type FlowFilter = "all" | "read" | "write" | "stream" | "design" | "ts_loop";
 type DiagramNodeId =
   | "sphoton"
   | "figma_import"
@@ -151,16 +151,16 @@ const NODE_DETAILS: Record<DiagramNodeId, NodeDetail> = {
   },
   tool_ml: {
     id: "tool_ml",
-    title: "Decisioning, ML Rankers & Policy RAG",
-    category: "Tool Type 5 · Intelligence & Arbitration",
+    title: "Treatment Selector 4-Tool Pack & Decisioning",
+    category: "Tool Type 5 · Decision Intelligence (sfield Tool Pack)",
     tone: "amber",
-    general: "Combine pluggable recommendation engines, ML scoring models, and verified policy knowledge bases to rank the best next action while respecting customer empathy.",
-    architect: "Pluggable `RecommendationProvider` arbitration (`cep.recommendations.arbitrate@1.0.0`) + domain-scoped Policy RAG + empathy/hardship suppression rules.",
-    developer: "Runs zero, one, or multiple recommendation providers in parallel with deterministic ranking and `excludePromotions` enforcement during sensitive customer events.",
-    protocols: ["RecommendationProvider SPI", "ML Scoring REST", "Policy RAG"],
-    guarantee: "Core platform has zero hard coupling to any specific decisioning vendor — swap or disable providers cleanly.",
+    general: "Treatment Selector (TS) drives decisions from Topic Discovery onwards — supplying active topics, scoring relevance, choosing eligible treatments/workflows, and recording outcomes — cleanly plugged in as governed tools.",
+    architect: "Registered as a pluggable 4-tool `sfield` pack: 1) `contexts.list@1.0.0` (Topic Provider) → 2) `propensity.context.score@1.0.0` → 3) `treatments.eligible@3.0.0` (CCRE / Treatment Map + live `smass` attributes) → 4) `treatments.outcome.record@1.0.0` (closed-loop fatigue & suppression), arbitrated by `cep.recommendations.arbitrate@1.0.0`.",
+    developer: "`packages/ts-adapter` (`TsAdapter` / `RemoteTsAdapter`) + `apps/server/runtime.ts`. Keeps `sfield` (orchestration/HITL), `smass` (data models), and `sphoton` (UI) 100% undiluted — TS owns decisioning without touching chat or UI code.",
+    protocols: ["contexts.list@1.0.0", "propensity.context.score@1.0.0", "treatments.eligible@3.0.0", "treatments.outcome.record@1.0.0"],
+    guarantee: "Zero dilution: TS owns Topics → Eligibility → Outcomes as replaceable `sfield` tools; non-TS domains run cleanly with zero hard coupling.",
     href: adminPaths.recommendations,
-    hrefLabel: "Open Policies & Rules",
+    hrefLabel: "Open Recommendation Self-Service",
   },
   tool_action: {
     id: "tool_action",
@@ -179,6 +179,7 @@ const NODE_DETAILS: Record<DiagramNodeId, NodeDetail> = {
 
 const FLOW_MODES: Array<{ id: FlowFilter; label: string; hint: string }> = [
   { id: "all", label: "All Interactions", hint: "Complete end-to-end architecture across all 4 layers & 6 tool types" },
+  { id: "ts_loop", label: "TS 4-Tool Loop", hint: "TS as pluggable sfield pack: 1. Topic Provider → 2. Propensity → 3. Treatment Selector + smass attrs → 4. Outcome Recorder" },
   { id: "read", label: "Read Path (SELECT)", hint: "User intent → sfield RBAC → smass 1× cache & pushdown → read tools → verified UI" },
   { id: "write", label: "Governed Write (UPDATE)", hint: "Signed UI form → sfield HITL approval → Vault-injected write tool → live UI sync" },
   { id: "stream", label: "Progressive Stream (SSE)", hint: "Instant Blueprint frame → parallel tool completion → in-place A2UI patches → live push" },
@@ -190,6 +191,7 @@ const FLOW_ACTIVE_NODES: Record<FlowFilter, Set<DiagramNodeId>> = {
     "sphoton", "figma_import", "sfield", "llm_gateway", "smass",
     "tool_rest", "tool_db", "tool_crm", "tool_mcp", "tool_ml", "tool_action",
   ]),
+  ts_loop: new Set(["sphoton", "sfield", "llm_gateway", "smass", "tool_ml"]),
   read: new Set(["sphoton", "sfield", "llm_gateway", "smass", "tool_rest", "tool_db", "tool_crm", "tool_mcp", "tool_ml"]),
   write: new Set(["sphoton", "sfield", "smass", "tool_rest", "tool_crm", "tool_action"]),
   stream: new Set(["sphoton", "sfield", "smass", "tool_rest", "tool_ml", "tool_action"]),
@@ -208,7 +210,7 @@ const TOOL_CARDS: Array<{
   { id: "tool_db", x: 210, title: "Databases & SQL", subtitle: "Postgres · Snowflake · DDB", badge: "SQL GUARD", badgeTone: "read" },
   { id: "tool_crm", x: 396, title: "CRM, CDP & CMS", subtitle: "Salesforce · Segment · AEM", badge: "360 · CONTENT", badgeTone: "both" },
   { id: "tool_mcp", x: 582, title: "MCP & A2A", subtitle: "External Tool/Agent Servers", badge: "JSON-RPC", badgeTone: "both" },
-  { id: "tool_ml", x: 768, title: "Decisioning & ML", subtitle: "Rankers · Policy RAG", badge: "ARBITRATE", badgeTone: "read" },
+  { id: "tool_ml", x: 768, title: "TS 4-Tool Pack", subtitle: "Topics → Select → Outcome", badge: "4 SFIELD TOOLS", badgeTone: "both" },
   { id: "tool_action", x: 954, title: "Action Webhooks", subtitle: "PagerDuty · Workflows", badge: "HITL WRITE", badgeTone: "write" },
 ];
 
@@ -255,7 +257,10 @@ export function CoreArchitectureDiagram({ level }: { level: DiagramAudience }) {
               type="button"
               aria-pressed={flow === m.id}
               className={"arch-flow-pill" + (flow === m.id ? " is-active" : "")}
-              onClick={() => setFlow(m.id)}
+              onClick={() => {
+                setFlow(m.id);
+                if (m.id === "ts_loop") setSelectedId("tool_ml");
+              }}
             >
               {m.label}
             </button>
@@ -373,10 +378,10 @@ export function CoreArchitectureDiagram({ level }: { level: DiagramAudience }) {
           </g>
 
           {/* Upward: Progressive A2UI Streaming & Live Push */}
-          <g style={{ opacity: edgeOpacity(["read", "stream", "write"]) }}>
+          <g style={{ opacity: edgeOpacity(["read", "stream", "write", "ts_loop"]) }}>
             <path
               d="M 730 182 L 730 134"
-              className={"arch-edge tone-emerald is-dashed" + (isEdgeHighlighted(["stream"]) ? " is-animated" : "")}
+              className={"arch-edge tone-emerald is-dashed" + (isEdgeHighlighted(["stream", "ts_loop"]) ? " is-animated" : "")}
               markerEnd="url(#arr-emerald)"
             />
             <rect x="592" y="142" width="276" height="22" rx="11" className="arch-edge-pill" />
@@ -435,10 +440,10 @@ export function CoreArchitectureDiagram({ level }: { level: DiagramAudience }) {
           </g>
 
           {/* Horizontal Arrow: sfield <-> AI Model Gateway */}
-          <g style={{ opacity: edgeOpacity(["read"]) }}>
+          <g style={{ opacity: edgeOpacity(["read", "ts_loop"]) }}>
             <path
               d="M 858 238 L 910 238"
-              className={"arch-edge tone-slate" + (isEdgeHighlighted(["read"]) ? " is-animated" : "")}
+              className={"arch-edge tone-slate" + (isEdgeHighlighted(["read", "ts_loop"]) ? " is-animated" : "")}
               markerStart="url(#arr-slate)"
               markerEnd="url(#arr-slate)"
             />
@@ -467,10 +472,10 @@ export function CoreArchitectureDiagram({ level }: { level: DiagramAudience }) {
           {/* ARROWS: LAYER 3 (sfield) <-> LAYER 2 (smass) & DIRECT WRITE PATH  */}
           {/* ================================================================= */}
           {/* sfield <-> smass (SELECT / Verified Snapshots) */}
-          <g style={{ opacity: edgeOpacity(["read", "stream"]) }}>
+          <g style={{ opacity: edgeOpacity(["read", "stream", "ts_loop"]) }}>
             <path
               d="M 435 296 L 435 346"
-              className={"arch-edge tone-violet" + (isEdgeHighlighted(["read", "stream"]) ? " is-animated" : "")}
+              className={"arch-edge tone-violet" + (isEdgeHighlighted(["read", "stream", "ts_loop"]) ? " is-animated" : "")}
               markerStart="url(#arr-violet)"
               markerEnd="url(#arr-violet)"
             />
@@ -530,12 +535,12 @@ export function CoreArchitectureDiagram({ level }: { level: DiagramAudience }) {
           {/* ================================================================= */}
           {/* FAN-OUT ARROWS: SMASS DATA LAYER -> 6 ENTERPRISE TOOL TYPES       */}
           {/* ================================================================= */}
-          <g style={{ opacity: edgeOpacity(["read", "stream", "design"]) }}>
+          <g style={{ opacity: edgeOpacity(["read", "stream", "design", "ts_loop"]) }}>
             <path d="M 114 464 L 114 506" className={"arch-edge tone-amber" + (isEdgeHighlighted(["read"]) ? " is-animated" : "")} markerEnd="url(#arr-amber)" />
             <path d="M 300 464 L 300 506" className={"arch-edge tone-amber" + (isEdgeHighlighted(["read"]) ? " is-animated" : "")} markerEnd="url(#arr-amber)" />
             <path d="M 486 464 L 486 506" className={"arch-edge tone-amber" + (isEdgeHighlighted(["read"]) ? " is-animated" : "")} markerEnd="url(#arr-amber)" />
             <path d="M 672 464 L 672 506" className={"arch-edge tone-amber" + (isEdgeHighlighted(["read", "design"]) ? " is-animated" : "")} markerEnd="url(#arr-amber)" />
-            <path d="M 858 464 L 858 506" className={"arch-edge tone-amber" + (isEdgeHighlighted(["read", "stream"]) ? " is-animated" : "")} markerEnd="url(#arr-amber)" />
+            <path d="M 858 464 L 858 506" className={"arch-edge tone-amber" + (isEdgeHighlighted(["read", "stream", "ts_loop"]) ? " is-animated" : "")} markerStart="url(#arr-amber)" markerEnd="url(#arr-amber)" />
             <rect x="322" y="473" width="328" height="22" rx="11" className="arch-edge-pill" />
             <text x="486" y="488" textAnchor="middle" className="arch-edge-label">
               Projection-Pushed Read Fan-Out · Retries &amp; Guards

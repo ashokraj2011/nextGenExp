@@ -8,21 +8,27 @@ export const toolVersion = "1.0.0";
 export const sfieldTools = {
   catalog: {
     id: "contexts.list",
-    label: "Context catalog",
+    label: "TS Topic Provider",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Lists the demo placements the router can choose.",
+    description: "Authoritative topic, context & subcontext catalog from Treatment Selector fed to the Context Router.",
   },
   propensity: {
     id: "propensity.context.score",
-    label: "Topic relevance scores",
+    label: "TS Topic Propensity",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Gets advisory topic scores from Treatment Selector.",
+    description: "Scores topic & context relevance for the customer MID via Treatment Selector.",
   },
   selection: {
     id: "treatments.eligible",
-    label: "Treatment Selector",
+    label: "TS Treatment Selector",
     category: "recommendation_provider" as SfieldToolCategory,
-    description: "Returns the eligible treatments for the selected topic.",
+    description: "Evaluates CCRE / Treatment Map rules and returns eligible content, actions, and versioned workflows.",
+  },
+  outcome: {
+    id: "treatments.outcome.record",
+    label: "TS Outcome & Suppression",
+    category: "recommendation_provider" as SfieldToolCategory,
+    description: "Records closed-loop impressions, clicks, dismissals, and workflow completions back to Treatment Selector.",
   },
   balances: {
     id: "demo.balance.read",
@@ -121,7 +127,7 @@ export type MockCcreEvaluation = {
 };
 export const toolSetupSchema = z.object({
   enabled: z.object({
-    catalog: z.boolean(), propensity: z.boolean(), selection: z.boolean(), balances: z.boolean(),
+    catalog: z.boolean(), propensity: z.boolean(), selection: z.boolean(), outcome: z.boolean().optional(), balances: z.boolean(),
     glossary: z.boolean().optional(), portfolio: z.boolean().optional(), goal: z.boolean().optional(), retirementAccounts: z.boolean().optional(),
     fundingOptions: z.boolean().optional(), fundingStatus: z.boolean().optional(), fundingPreview: z.boolean().optional(), goalScenario: z.boolean().optional(),
   }).strict(),
@@ -136,7 +142,7 @@ export type TreatmentOverride = z.infer<typeof treatmentOverrideSchema>;
 export type MockOutput = z.infer<typeof mockOutputSchema>;
 export const defaultToolSetup: ToolSetup = {
   enabled: {
-    catalog: true, propensity: true, selection: true, balances: true, glossary: true, portfolio: true, goal: true, retirementAccounts: true,
+    catalog: true, propensity: true, selection: true, outcome: true, balances: true, glossary: true, portfolio: true, goal: true, retirementAccounts: true,
     fundingOptions: true, fundingStatus: true, fundingPreview: true, goalScenario: true,
   },
   treatmentOverrides: [],

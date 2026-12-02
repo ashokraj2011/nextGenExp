@@ -357,6 +357,135 @@ function initialDomainFromUrl(): DomainPackId {
   return "wealth";
 }
 
+function TsToolPackCard() {
+  const [pack, setPack] = useState<Awaited<ReturnType<typeof api.tsToolPack>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [testNotice, setTestNotice] = useState("");
+  const [testError, setTestError] = useState("");
+
+  useEffect(() => {
+    let mounted = true;
+    void api.tsToolPack()
+      .then((res) => { if (mounted) setPack(res); })
+      .catch(() => undefined);
+    return () => { mounted = false; };
+  }, []);
+
+  if (!pack) return null;
+
+  async function fireTestOutcome(event: "impression" | "workflow_completed") {
+    setBusy(true);
+    setTestError("");
+    setTestNotice("");
+    try {
+      const res = await api.recordTsOutcome({
+        mid: "DEMO-MID-1001",
+        contextId: pack?.topics[0]?.contextId ?? "learning",
+        treatmentId: "beneficiary_update",
+        event,
+        channel: "admin_preview",
+        note: `Tested via Tool Setup (${event})`,
+      });
+      setPack(res.pack);
+      setTestNotice(
+        `Recorded "${res.outcome.event}" via ${res.outcome.toolRef} (sfield run ${res.outcome.sfieldRunId})`
+        + (res.outcome.suppressed ? " — treatment now suppressed in TS." : " — logged for attribution."),
+      );
+    } catch (err) {
+      setTestError(messageFor(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="admin-card" aria-labelledby="ts-tool-pack-title" style={{ marginTop: "14px" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
+        <div>
+          <h2 id="ts-tool-pack-title" style={{ display: "inline-flex", alignItems: "center", gap: "8px", margin: 0 }}>
+            <Layers size={18} color="var(--teal)" aria-hidden="true" />
+            Treatment Selector · 4-Tool <code>sfield</code> Pack (Topic Provider → Outcome Loop)
+          </h2>
+          <p style={{ margin: "6px 0 0", color: "var(--muted)", fontSize: "0.86rem" }}>
+            TS plugs cleanly into <strong>sfield</strong> as a 4-stage decision tool pack — owning{" "}
+            <strong>Topic Discovery, Propensity, Treatment Selection &amp; Closed-Loop Outcomes</strong> while keeping{" "}
+            <code>sfield</code> (orchestration/HITL), <code>smass</code> (data models), and <code>sphoton</code> (UI) 100% undiluted.
+          </p>
+        </div>
+        <div style={{ display: "inline-flex", gap: "8px", flexWrap: "wrap" }}>
+          <button type="button" className="secondary-button" disabled={busy} onClick={() => void fireTestOutcome("impression")}>
+            <Play size={14} aria-hidden="true" /> {busy ? "Recording…" : "Test Impression"}
+          </button>
+          <a href="/recommendations" className="secondary-button" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: "5px" }}>
+            Open PZN Chat <ArrowRight size={14} aria-hidden="true" />
+          </a>
+        </div>
+      </div>
+
+      {testNotice && <p style={{ margin: "10px 0 0", color: "var(--teal-dark)", fontSize: "0.82rem", fontWeight: 600 }} role="status">{testNotice}</p>}
+      {testError && <p className="admin-error" role="alert" style={{ marginTop: "10px" }}>{testError}</p>}
+
+      <div
+        style={{
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+          gap: "10px",
+          marginTop: "14px",
+        }}
+      >
+        {pack.tools.map((tool) => (
+          <div
+            key={tool.key}
+            style={{
+              padding: "12px 13px",
+              borderRadius: "11px",
+              border: "1px solid var(--line)",
+              background: "var(--paper)",
+              display: "grid",
+              gap: "4px",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px" }}>
+              <span style={{ fontSize: "0.68rem", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--teal-dark)" }}>
+                Stage {tool.stage} · {tool.role}
+              </span>
+              <span
+                style={{
+                  fontSize: "0.66rem",
+                  fontWeight: 700,
+                  padding: "1px 7px",
+                  borderRadius: "999px",
+                  background: tool.enabled ? "var(--teal-pale)" : "rgba(148,163,184,0.16)",
+                  color: tool.enabled ? "var(--teal-dark)" : "var(--muted)",
+                }}
+              >
+                {tool.enabled ? tool.effect.toUpperCase() : "DISABLED"}
+              </span>
+            </div>
+            <strong style={{ fontSize: "0.86rem" }}>{tool.label}</strong>
+            <code style={{ fontSize: "0.72rem", color: "var(--soft-ink)" }}>{tool.toolRef}</code>
+            <span style={{ fontSize: "0.75rem", color: "var(--muted)", lineHeight: 1.4 }}>{tool.description}</span>
+          </div>
+        ))}
+      </div>
+
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "6px", marginTop: "12px", fontSize: "0.76rem", color: "var(--muted)" }}>
+        <strong>Active Topics from TS Topic Provider ({pack.activeTopicCount}):</strong>
+        {pack.topics.map((t) => (
+          <code key={t.contextId} style={{ padding: "2px 7px", borderRadius: "6px", background: "var(--paper)", border: "1px solid var(--line)" }}>
+            {t.contextId}
+          </code>
+        ))}
+        {pack.recentOutcomes.length > 0 && (
+          <span style={{ marginLeft: "auto" }}>
+            Recent outcomes logged: <strong>{pack.recentOutcomes.length}</strong>
+          </span>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function RecommendationProvidersCard({ domainId }: { domainId: DomainPackId }) {
   const [info, setInfo] = useState<{ toolRef: string; providers: RecommendationProviderDescriptor[] } | null>(null);
   const [showAll, setShowAll] = useState(false);
@@ -820,6 +949,7 @@ export function AdminPage() {
       {/* 2. Wealth-specific workflows & Treatment Selector rules (only shown on Wealth domain) */}
       {domainId === "wealth" && (
         <div style={{ marginTop: "22px" }}>
+          <TsToolPackCard />
           {loaded ? <ToolSetupForm {...loaded} /> : <div className="admin-heading">
             {error ? <p role="status">{error}</p> : <p role="status">Loading Wealth tools…</p>}
           </div>}
