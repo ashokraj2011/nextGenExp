@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   ArrowUp,
   BookOpen,
@@ -6,11 +6,13 @@ import {
   FileText,
   Layers,
   MessageSquare,
+  PanelLeft,
   Play,
   Plus,
   Rocket,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import type {
@@ -28,12 +30,41 @@ type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  timestamp?: string;
   generatedBy?: "copilot_llm" | "deterministic";
   actionsExecuted?: PznCopilotActionLog[];
   cards?: PznCopilotCard[];
   suggestedPrompts?: string[];
   error?: boolean;
 };
+
+type PznChatThread = {
+  id: string;
+  title: string;
+  updatedAt: number;
+  activeContextId?: string;
+  messages: ChatMessage[];
+};
+
+const PZN_THREADS_STORAGE_KEY = "cep-rec-workspace-threads-v1";
+const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+
+function loadStoredPznThreads(): PznChatThread[] {
+  try {
+    const raw = localStorage.getItem(PZN_THREADS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredPznThreads(threads: PznChatThread[]) {
+  try {
+    localStorage.setItem(PZN_THREADS_STORAGE_KEY, JSON.stringify(threads.slice(0, 20)));
+  } catch { /* ignore storage quota */ }
+}
 
 const STARTER_PROMPTS = [
   {
@@ -475,23 +506,106 @@ export function RecommendationChatExperience({
   onWorkspaceChange: (ws: PznStudioWorkspaceState) => void;
   onOpenClassic: () => void;
 }) {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [threads, setThreads] = useState<PznChatThread[]>(() => loadStoredPznThreads());
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(() => loadStoredPznThreads()[0]?.id ?? null);
+  const [threadsRailOpen, setThreadsRailOpen] = useState(true);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeContextId, setActiveContextId] = useState<string | undefined>(workspace.contexts[0]?.contextId);
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  const activeThread = useMemo(
+    () => threads.find((t) => t.id === activeThreadId) ?? null,
+    [threads, activeThreadId],
+  );
+  const messages = activeThread?.messages ?? [];
 
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages, busy]);
+    saveStoredPznThreads(threads);
+  }, [threads]);
+
+  useEffect(() => {
+    if (messages.length > 0 || busy) {
+      scrollEndRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
+  }, [messages.length, busy, activeThreadId]);
+
+  function startNewChat() {
+    if (busy) return;
+    const blankThread: PznChatThread = {
+      id: "pzn_chat_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6),
+      title: "New Chat",
+      updatedAt: Date.now(),
+      activeContextId: workspace.contexts[0]?.contextId,
+      messages: [],
+    };
+    setThreads((prev) => {
+      // Reuse existing empty draft at top if user clicks New Chat twice in a row
+      if (prev[0] && prev[0].messages.length === 0) {
+        setActiveThreadId(prev[0].id);
+        return prev;
+      }
+      setActiveThreadId(blankThread.id);
+      return [blankThread, ...prev].slice(0, 20);
+    });
+    setInput("");
+    setActiveContextId(workspace.contexts[0]?.contextId);
+    setTimeout(() => inputRef.current?.focus(), 20);
+  }
+
+  function deleteThread(id: string) {
+    if (busy) return;
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (activeThreadId === id) {
+        setActiveThreadId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  }
 
   async function send(textOverride?: string) {
     const trimmed = (textOverride ?? input).trim();
     if (!trimmed || busy) return;
     setInput("");
-    const userMsg: ChatMessage = { id: "u_" + Date.now(), role: "user", text: trimmed };
-    const nextHistory = [...messages, userMsg].slice(-10).map((m) => ({ role: m.role, text: m.text }));
-    setMessages((prev) => [...prev, userMsg]);
+    const nowLabel = timeFormat.format(new Date());
+    const userMsg: ChatMessage = { id: "u_" + Date.now(), role: "user", text: trimmed, timestamp: nowLabel };
+
+    let targetThreadId = activeThreadId;
+    const existing = threads.find((t) => t.id === targetThreadId);
+    const priorMessages = existing?.messages ?? [];
+    const nextHistory = [...priorMessages, userMsg].slice(-10).map((m) => ({ role: m.role, text: m.text }));
+    const shortTitle = trimmed.length > 48 ? trimmed.slice(0, 46).trimEnd() + "…" : trimmed;
+
+    if (!existing) {
+      targetThreadId = "pzn_chat_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+      const created: PznChatThread = {
+        id: targetThreadId,
+        title: shortTitle,
+        updatedAt: Date.now(),
+        activeContextId,
+        messages: [userMsg],
+      };
+      setThreads((prev) => [created, ...prev].slice(0, 20));
+      setActiveThreadId(targetThreadId);
+    } else {
+      setThreads((prev) =>
+        prev
+          .map((t) =>
+            t.id === targetThreadId
+              ? {
+                  ...t,
+                  title: t.messages.length === 0 ? shortTitle : t.title,
+                  updatedAt: Date.now(),
+                  messages: [...t.messages, userMsg],
+                }
+              : t,
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt),
+      );
+    }
+
     setBusy(true);
     try {
       const res = await api.pznCopilot({
@@ -501,28 +615,43 @@ export function RecommendationChatExperience({
       });
       onWorkspaceChange(res.workspace);
       if (res.activeContextId) setActiveContextId(res.activeContextId);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: "a_" + Date.now(),
-          role: "assistant",
-          text: res.reply,
-          generatedBy: res.generatedBy,
-          actionsExecuted: res.actionsExecuted,
-          cards: res.cards,
-          suggestedPrompts: res.suggestedPrompts,
-        },
-      ]);
+      const assistantMsg: ChatMessage = {
+        id: "a_" + Date.now(),
+        role: "assistant",
+        text: res.reply,
+        timestamp: timeFormat.format(new Date()),
+        generatedBy: res.generatedBy,
+        actionsExecuted: res.actionsExecuted,
+        cards: res.cards,
+        suggestedPrompts: res.suggestedPrompts,
+      };
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === targetThreadId
+            ? {
+                ...t,
+                updatedAt: Date.now(),
+                activeContextId: res.activeContextId ?? t.activeContextId,
+                messages: [...t.messages, assistantMsg],
+              }
+            : t,
+        ),
+      );
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: "e_" + Date.now(),
-          role: "assistant",
-          text: toolSetupErrorMessage(err),
-          error: true,
-        },
-      ]);
+      const errMsg: ChatMessage = {
+        id: "e_" + Date.now(),
+        role: "assistant",
+        text: toolSetupErrorMessage(err),
+        timestamp: timeFormat.format(new Date()),
+        error: true,
+      };
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === targetThreadId
+            ? { ...t, updatedAt: Date.now(), messages: [...t.messages, errMsg] }
+            : t,
+        ),
+      );
     } finally {
       setBusy(false);
     }
@@ -554,11 +683,23 @@ export function RecommendationChatExperience({
           </div>
         </div>
         <div className="pzn-btn-row">
-          {messages.length > 0 && (
-            <button type="button" className="pzn-btn pzn-btn-sm" onClick={() => setMessages([])}>
-              <Plus size={13} /> New Chat
-            </button>
-          )}
+          <button
+            type="button"
+            className="pzn-btn pzn-btn-sm"
+            onClick={() => setThreadsRailOpen((o) => !o)}
+            aria-pressed={threadsRailOpen}
+            title="Toggle chat history"
+          >
+            <PanelLeft size={13} /> Chats ({threads.length})
+          </button>
+          <button
+            type="button"
+            className="pzn-btn pzn-btn-sm pzn-btn-primary"
+            disabled={busy}
+            onClick={startNewChat}
+          >
+            <Plus size={13} /> New Chat
+          </button>
           <a href="/recommendations" className="pzn-btn pzn-btn-sm" style={{ textDecoration: "none" }}>
             <Layers size={13} /> Open Full Workspace
           </a>
@@ -573,7 +714,60 @@ export function RecommendationChatExperience({
         </div>
       </header>
 
-      <div className="pzn-chat-scroll">
+      <div className="pzn-chat-body">
+        {threadsRailOpen && (
+          <aside className="pzn-chat-threads-rail" aria-label="Recommendation chats">
+            <button
+              type="button"
+              className="pzn-threads-new-btn"
+              disabled={busy}
+              onClick={startNewChat}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span>New Chat</span>
+            </button>
+            <div className="pzn-threads-list">
+              {threads.length === 0 ? (
+                <p className="pzn-threads-empty">No saved chats yet. Click <strong>New Chat</strong> or pick a starter card.</p>
+              ) : (
+                threads.map((t) => {
+                  const isActive = t.id === activeThreadId;
+                  return (
+                    <div key={t.id} className={"pzn-thread-item" + (isActive ? " is-active" : "")}>
+                      <button
+                        type="button"
+                        className="pzn-thread-select"
+                        onClick={() => {
+                          setActiveThreadId(t.id);
+                          if (t.activeContextId) setActiveContextId(t.activeContextId);
+                        }}
+                        title={t.title}
+                      >
+                        <MessageSquare size={13} aria-hidden="true" />
+                        <span className="pzn-thread-copy">
+                          <strong>{t.title}</strong>
+                          <small>{t.messages.length === 0 ? "Draft · empty" : `${t.messages.length} msg${t.messages.length === 1 ? "" : "s"}`}</small>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="pzn-thread-delete"
+                        aria-label={`Delete chat ${t.title}`}
+                        title="Delete chat"
+                        onClick={() => deleteThread(t.id)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
+
+        <div className="pzn-chat-main">
+          <div className="pzn-chat-scroll">
         <div className="pzn-chat-thread">
           {messages.length === 0 ? (
             <div className="pzn-chat-welcome">
@@ -678,6 +872,7 @@ export function RecommendationChatExperience({
           }}
         >
           <textarea
+            ref={inputRef}
             id="pzn-copilot-input"
             rows={1}
             value={input}
@@ -692,6 +887,8 @@ export function RecommendationChatExperience({
           </button>
         </form>
       </footer>
+        </div>
+      </div>
     </div>
   );
 }
