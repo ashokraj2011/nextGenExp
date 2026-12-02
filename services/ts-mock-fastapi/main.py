@@ -1,29 +1,37 @@
 """
 Standalone Python FastAPI Mock for Treatment Selector (TS) + Treatment Resolver.
 
-Implements the exact pluggable Recommendation & Resolution Provider contract consumed by
-CEP's `RemoteTsAdapter` (registered in `sfield` as 3 core tools + optional propensity):
+Fully MID-driven: loads live customer profiles, portfolios, balances, goals, retirement
+accounts, and topic propensity scores from `fixtures/*.json` keyed by `mid`, supports
+live runtime overrides via `PUT /customers/{mid}`, and deterministically derives distinct
+realistic values for any arbitrary MID passed in.
 
-  1. GET  /contexts   -> Topic Provider (contexts.list@1.0.0)
-  2. POST /scores     -> Optional Advisory Topic Propensity (propensity.context.score@1.0.0)
-  3. POST /select     -> Recommendation & Resolution Provider (treatments.eligible@2.1.0 / 3.0.0)
-                         Returns ranked contentIds, workflows, CCRE trace, AND enriched
-                         `renderedEntries` hydrated by this Python Treatment Resolver.
-  4. POST /outcomes   -> Outcome & Suppression Provider (treatments.outcome.record@1.0.0)
-                         Records impression/click/dismissed/workflow_completed and immediately
-                         suppresses dismissed or completed treatments on future /select calls.
+Endpoints implementing CEP's pluggable Recommendation & Resolution Provider contract:
+  1. GET  /contexts?mid=...     -> Topic Provider (contexts.list@1.0.0)
+  2. POST /scores               -> Advisory Topic Propensity (propensity.context.score@1.0.0)
+  3. POST /select               -> Recommendation & Resolution Provider (treatments.eligible@2.1.0 / 3.0.0)
+                                   Returns MID-specific ranked contentIds, portfolio snapshot,
+                                   customerFacts, CCRE trace, enriched `renderedEntries`,
+                                   decisionId + TTL, allowedTools, directives, and arbitration.
+  4. POST /session/bootstrap    -> Collapsed 1-call session start (Steps 4-6)
+  5. POST /verify-output        -> Post-generation product/claim eligibility verifier (Step 18)
+  6. POST /outcomes             -> Outcome & Suppression Provider (treatments.outcome.record@1.0.0)
 
-Diagnostic & Demo endpoints:
-  - GET  /health          -> Service status & live call counters
-  - GET  /calls           -> Recent requests received from CEP / sfield
-  - GET  /outcomes        -> Recorded closed-loop outcomes & active suppressions
-  - POST /outcomes/reset  -> Clear recorded outcomes (handy between demo runs)
-  - GET  /docs            -> Interactive FastAPI Swagger UI
+MID & Diagnostic endpoints:
+  - GET  /customers             -> List all known MID profiles
+  - GET  /customers/{mid}       -> Inspect exact MID facts (fixture, custom, or derived)
+  - PUT  /customers/{mid}       -> Create or update custom MID values on the fly
+  - GET  /health                -> Service status & live call counters
+  - GET  /calls                 -> Recent requests received from CEP / sfield
+  - GET  /outcomes              -> Recorded closed-loop outcomes & active suppressions
+  - POST /outcomes/reset        -> Clear recorded outcomes
+  - GET  /docs                  -> Interactive FastAPI Swagger UI
 """
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -40,50 +48,164 @@ from pydantic import BaseModel, Field
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = REPO_ROOT / "fixtures"
 
-with (FIXTURES_DIR / "contexts.json").open("r", encoding="utf-8") as fh:
-    RAW_CONTEXTS: dict[str, Any] = json.load(fh)
 
-with (FIXTURES_DIR / "content-catalog.json").open("r", encoding="utf-8") as fh:
-    RAW_CONTENT_CATALOG: dict[str, Any] = json.load(fh)
+def _load_fixture(name: str) -> dict[str, Any]:
+    with (FIXTURES_DIR / name).open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+RAW_CONTEXTS = _load_fixture("contexts.json")
+RAW_CONTENT_CATALOG = _load_fixture("content-catalog.json")
+RAW_HOST = _load_fixture("host.json")
+RAW_PORTFOLIOS = _load_fixture("demo-portfolio-snapshots.json")
+RAW_BALANCES = _load_fixture("demo-balance-reads.json")
+RAW_GOALS = _load_fixture("demo-goal-progress.json")
+RAW_RETIREMENT = _load_fixture("retirement-accounts.json")
+RAW_PROPENSITY = _load_fixture("propensity.json")
+RAW_SCENARIOS = _load_fixture("treatment-scenarios.json")
 
 CONTENT_BY_ID: dict[str, dict[str, Any]] = {
     entry["contentId"]: entry for entry in RAW_CONTENT_CATALOG.get("entries", [])
 }
 
-PERSONAS_BY_MID: dict[str, dict[str, Any]] = {
-    "DEMO-MID-1001": {
-        "firstName": "Alice",
-        "displayName": "Alice Morgan",
-        "fundingStatus": "funded",
-        "cashCents": 12500_00,
-        "missingBeneficiaryAccounts": {"ret-alice-ira-6105"},
-    },
-    "DEMO-MID-1002": {
-        "firstName": "Jordan",
-        "displayName": "Jordan Lee",
-        "fundingStatus": "funded",
-        "cashCents": 4500_00,
-        "missingBeneficiaryAccounts": set(),
-    },
-    "DEMO-MID-1003": {
-        "firstName": "Marcus",
-        "displayName": "Marcus Reed",
-        "fundingStatus": "unfunded",
-        "cashCents": 0,
-        "missingBeneficiaryAccounts": set(),
-    },
-}
-
 BASE_BY_CONTEXT: dict[str, list[str]] = {
+    **RAW_SCENARIOS.get("base", {}),
     "balance": ["available_balance", "current_balance", "cash_sweep_offer"],
     "portsum": ["portfolio_summary", "cash_sweep_offer"],
     "learning": ["retirement_learning", "beneficiary_update"],
-    "goals": ["home_buying_goal"],
+    "goals": ["home_down_payment_progress"],
     "address-update": ["address_update_guide", "fund_account"],
     "app-home": ["app_home_overview", "transfer_guide"],
     "next-step": ["fund_account", "beneficiary_update", "cash_sweep_offer"],
     "pending-actions": ["fund_account", "beneficiary_update"],
 }
+
+
+def _build_fixture_customers() -> dict[str, dict[str, Any]]:
+    portfolios_by_mid = {s["mid"]: s for s in RAW_PORTFOLIOS.get("snapshots", [])}
+    balances_by_mid = {
+        r["syntheticMid"]: {v["metricKey"]: v["displayValue"] for v in r.get("values", [])}
+        for r in RAW_BALANCES.get("reads", [])
+    }
+    goals_by_mid = {g["mid"]: g for g in RAW_GOALS.get("goals", [])}
+    propensity_defaults = RAW_PROPENSITY.get("defaults", {})
+
+    customers: dict[str, dict[str, Any]] = {}
+    for persona in RAW_HOST.get("personas", []):
+        mid = persona["syntheticMid"]
+        pid = persona["personaId"]
+        display_name = persona["displayName"]
+        first_name = display_name.split()[0] if display_name else mid
+
+        snap = portfolios_by_mid.get(mid, {"cashCents": 0, "equityCents": 0, "fixedIncomeCents": 0})
+        cash_cents = int(snap.get("cashCents", 0))
+        equity_cents = int(snap.get("equityCents", 0))
+        fixed_income_cents = int(snap.get("fixedIncomeCents", 0))
+
+        bal = balances_by_mid.get(mid, {})
+        goal = goals_by_mid.get(mid)
+        goal_target_cents = int(goal["targetCents"]) if goal else 0
+        goal_saved_cents = int(goal["history"][-1]["savedCents"]) if (goal and goal.get("history")) else 0
+
+        ret_accounts = RAW_RETIREMENT.get(mid, [])
+        missing_ben_ids = [a["id"] for a in ret_accounts if a.get("beneficiary") is None]
+
+        customers[mid] = {
+            "mid": mid,
+            "personaId": pid,
+            "source": "fixture",
+            "firstName": first_name,
+            "displayName": display_name,
+            "fundingStatus": persona.get("accountFundingStatus", "funded"),
+            "beneficiaryStatus": persona.get("beneficiaryStatus", "missing" if missing_ben_ids else "on_file"),
+            "cashCents": cash_cents,
+            "equityCents": equity_cents,
+            "fixedIncomeCents": fixed_income_cents,
+            "totalPortfolioCents": cash_cents + equity_cents + fixed_income_cents,
+            "availableBalance": bal.get("available", f"{cash_cents / 100:.2f}"),
+            "currentBalance": bal.get("current", f"{(cash_cents + 25000) / 100:.2f}"),
+            "goalTargetCents": goal_target_cents,
+            "goalSavedCents": goal_saved_cents,
+            "retirementAccounts": ret_accounts,
+            "missingBeneficiaryAccounts": missing_ben_ids,
+            "propensityScores": dict(propensity_defaults.get(pid, {})),
+        }
+    return customers
+
+
+FIXTURE_CUSTOMERS: dict[str, dict[str, Any]] = _build_fixture_customers()
+CUSTOM_CUSTOMERS: dict[str, dict[str, Any]] = {}
+
+
+def resolve_customer_by_mid(mid: str) -> dict[str, Any]:
+    """
+    Resolve rich customer facts for ANY MID:
+    1. Custom runtime override (`PUT /customers/{mid}`)
+    2. Built-in fixture customer (`DEMO-MID-1001`, `DEMO-MID-1002`, `DEMO-MID-1003`)
+    3. Deterministic hash-derived customer profile so every unique MID returns distinct,
+       consistent balances, portfolio, goal progress, funding & beneficiary status, and scores.
+    """
+    normalized = mid.strip()
+    if normalized in CUSTOM_CUSTOMERS:
+        return copy.deepcopy(CUSTOM_CUSTOMERS[normalized])
+    if normalized in FIXTURE_CUSTOMERS:
+        return copy.deepcopy(FIXTURE_CUSTOMERS[normalized])
+
+    digest = hashlib.sha256(normalized.encode("utf-8")).digest()
+    seed_a, seed_b, seed_c, seed_d = digest[0], digest[1], digest[2], digest[3]
+    is_unfunded = (seed_a % 5) == 0
+    has_missing_ben = (seed_b % 2) == 0 and not is_unfunded
+
+    cash_usd = 0 if is_unfunded else (3_000 + (seed_a * 125))
+    equity_usd = 0 if is_unfunded else (12_000 + (seed_b * 350))
+    fixed_usd = 0 if is_unfunded else (4_000 + (seed_c * 150))
+    cash_cents = cash_usd * 100
+    equity_cents = equity_usd * 100
+    fixed_cents = fixed_usd * 100
+
+    goal_target_usd = 35_000 + (seed_d % 6) * 10_000
+    goal_saved_usd = 0 if is_unfunded else int(goal_target_usd * (0.25 + (seed_c % 60) / 100))
+
+    ira_id = f"RET-{1000 + (seed_a * 29) % 8999}"
+    ret_accounts = (
+        []
+        if is_unfunded
+        else [
+            {"id": ira_id, "label": "Rollover IRA", "beneficiary": None if has_missing_ben else "Primary On File"},
+        ]
+    )
+    missing_ben_ids = [ira_id] if has_missing_ben else []
+    suffix = normalized.split("-")[-1] or normalized
+
+    return {
+        "mid": normalized,
+        "personaId": f"mid-{normalized.lower()}",
+        "source": "derived_from_mid",
+        "firstName": f"Member {suffix}",
+        "displayName": f"Member {normalized}",
+        "fundingStatus": "unfunded" if is_unfunded else "funded",
+        "beneficiaryStatus": "missing" if has_missing_ben else "on_file",
+        "cashCents": cash_cents,
+        "equityCents": equity_cents,
+        "fixedIncomeCents": fixed_cents,
+        "totalPortfolioCents": cash_cents + equity_cents + fixed_cents,
+        "availableBalance": f"{cash_usd:.2f}",
+        "currentBalance": f"{(cash_usd + (0 if is_unfunded else 250)):.2f}",
+        "goalTargetCents": goal_target_usd * 100,
+        "goalSavedCents": goal_saved_usd * 100,
+        "retirementAccounts": ret_accounts,
+        "missingBeneficiaryAccounts": missing_ben_ids,
+        "propensityScores": {
+            "balance": round(0.45 + (seed_a % 50) / 100, 2),
+            "portsum": round(0.40 + (seed_b % 55) / 100, 2),
+            "learning": round(0.86 if has_missing_ben else 0.35 + (seed_c % 40) / 100, 2),
+            "goals": round(0.40 + (seed_d % 50) / 100, 2),
+            "next-step": round(0.95 if is_unfunded else 0.50 + (seed_a % 35) / 100, 2),
+            "app-home": round(0.50 + (seed_b % 40) / 100, 2),
+            "address-update": round(0.30 + (seed_c % 45) / 100, 2),
+        },
+    }
+
 
 SUPPRESSING_EVENTS = {"dismissed", "workflow_completed"}
 
@@ -136,46 +258,95 @@ def find_suppression(mid: str, context_id: str, treatment_id: str) -> Optional[d
 
 def enrich_content_entry(
     content_id: str,
-    persona: dict[str, Any],
+    customer: dict[str, Any],
     context_id: str,
     account_id: Optional[str],
+    effective_cash_cents: int,
 ) -> Optional[dict[str, Any]]:
     """
     Python TS Treatment Resolver:
-    Takes the approved base treatment template and hydrates customer-specific copy
-    so CEP receives ready-to-render enriched `renderedEntries` straight from TS.
+    Hydrates approved base treatment templates with MID-specific customer values
+    (name, MID, balances, portfolio total, goal progress, and retirement account).
     """
     base = CONTENT_BY_ID.get(content_id)
     if not base:
         return None
     entry = copy.deepcopy(base)
-    first = persona["firstName"]
-    entry["sourceLabel"] = "Python FastAPI TS Resolver"
+    first = customer["firstName"]
+    mid = customer["mid"]
+    cash_usd = effective_cash_cents // 100
+    total_usd = (effective_cash_cents + customer["equityCents"] + customer["fixedIncomeCents"]) // 100
+    entry["sourceLabel"] = f"Python FastAPI TS Resolver ({mid})"
 
     if content_id == "beneficiary_update":
-        acct_suffix = f" ({account_id})" if account_id else ""
-        entry["title"] = f"Update beneficiaries · {first} (TS Resolved)"
+        missing_accounts = [
+            a for a in customer.get("retirementAccounts", [])
+            if a.get("beneficiary") is None and (not account_id or a["id"] == account_id)
+        ]
+        target_acct = missing_accounts[0] if missing_accounts else None
+        acct_label = (
+            f" {target_acct['label']} ({target_acct['id']})"
+            if target_acct
+            else (f" ({account_id})" if account_id else "")
+        )
+        entry["title"] = f"Update beneficiaries · {first} ({mid})"
         entry["body"] = (
-            f"{first}, Treatment Selector detected an account{acct_suffix} without a designated beneficiary. "
-            "Review and add your primary beneficiary now to keep your estate plan up to date."
+            f"{first}, Treatment Selector detected no primary beneficiary on{acct_label}. "
+            "Review and designate your beneficiary to keep your estate plan up to date."
         )
     elif content_id == "fund_account":
-        entry["title"] = f"Fund your account · {first} (TS Resolved)"
+        entry["title"] = f"Fund your account · {first} ({mid})"
         entry["body"] = (
-            f"{first}, your account is awaiting its first deposit. "
-            "Preview funding methods and start a guided transfer right in chat."
+            f"{first}, your brokerage account ({mid}) is currently unfunded ($0 cash). "
+            "Preview funding methods and start a guided first deposit right in chat."
         )
     elif content_id == "cash_sweep_offer":
-        cash_usd = persona.get("cashCents", 0) // 100
-        entry["title"] = f"Put ${cash_usd:,} idle cash to work (TS Resolved)"
+        entry["title"] = f"Put ${cash_usd:,} idle cash to work · {first}"
         entry["body"] = (
-            f"{first}, you currently hold ${cash_usd:,} in cash reserves. "
+            f"{first} ({mid}), you hold ${cash_usd:,} in cash reserves (above the $10,000 threshold). "
             "Explore automated treasury and money-market options tailored to your liquidity goal."
         )
+    elif content_id == "portfolio_summary":
+        eq_usd = customer["equityCents"] // 100
+        fi_usd = customer["fixedIncomeCents"] // 100
+        entry["title"] = f"Portfolio summary · {first} (${total_usd:,})"
+        entry["body"] = (
+            f"{first} ({mid}): Total portfolio ${total_usd:,} — "
+            f"Equities ${eq_usd:,}, Fixed Income ${fi_usd:,}, Cash ${cash_usd:,}."
+        )
+    elif content_id in ("home_down_payment_progress", "home_buying_goal"):
+        saved_usd = customer["goalSavedCents"] // 100
+        target_usd = max(customer["goalTargetCents"] // 100, 1)
+        pct = round((saved_usd / target_usd) * 100)
+        entry["title"] = f"Home goal progress · {first} ({pct}% funded)"
+        entry["body"] = (
+            f"{first} ({mid}): ${saved_usd:,} saved toward your ${target_usd:,} down-payment target "
+            f"(${max(target_usd - saved_usd, 0):,} remaining)."
+        )
+    elif content_id == "available_balance":
+        entry["title"] = f"Available balance · {first} (${customer['availableBalance']})"
+        entry["body"] = f"{first} ({mid}): Available balance is ${customer['availableBalance']} (cash reserves ${cash_usd:,})."
+    elif content_id == "current_balance":
+        entry["title"] = f"Current balance · {first} (${customer['currentBalance']})"
+        entry["body"] = f"{first} ({mid}): Current balance is ${customer['currentBalance']}."
     else:
-        entry["description"] = f"[Python TS Resolver · {context_id}] {entry['description']}"
+        entry["description"] = f"[Python TS Resolver · {mid} · {context_id}] {entry['description']}"
 
     return entry
+
+
+class CustomerOverrideRequest(BaseModel):
+    displayName: Optional[str] = None
+    firstName: Optional[str] = None
+    fundingStatus: Optional[Literal["funded", "unfunded"]] = None
+    beneficiaryStatus: Optional[Literal["missing", "on_file"]] = None
+    cashCents: Optional[int] = None
+    equityCents: Optional[int] = None
+    fixedIncomeCents: Optional[int] = None
+    goalTargetCents: Optional[int] = None
+    goalSavedCents: Optional[int] = None
+    missingBeneficiaryAccounts: Optional[list[str]] = None
+    propensityScores: Optional[dict[str, float]] = None
 
 
 class ScoresRequest(BaseModel):
@@ -227,11 +398,11 @@ class OutcomeRequest(BaseModel):
 
 
 app = FastAPI(
-    title="Python FastAPI · Treatment Selector & Treatment Resolver Mock",
-    version="1.0.0",
+    title="Python FastAPI · MID-Driven Treatment Selector & Treatment Resolver Mock",
+    version="1.2.0",
     description=(
         "External Python microservice mimicking Treatment Selector (TS) + Treatment Resolver. "
-        "Connect CEP to this server by pasting its URL into Administration → Tool Setup → Remote Provider Endpoint."
+        "Resolves live customer facts, balances, goals, rules, propensity, and copy dynamically by MID."
     ),
 )
 
@@ -249,10 +420,41 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "service": "ts-mock-fastapi",
         "uptimeSeconds": round(time.time() - STARTED_AT, 1),
+        "knownMids": sorted(set(FIXTURE_CUSTOMERS.keys()) | set(CUSTOM_CUSTOMERS.keys())),
         "callCounts": CALL_COUNTS,
         "recordedOutcomes": len(OUTCOMES),
         "activeSuppressions": sum(1 for o in OUTCOMES if o["suppressed"]),
     }
+
+
+@app.get("/customers")
+def list_customers() -> dict[str, Any]:
+    all_mids = sorted(set(FIXTURE_CUSTOMERS.keys()) | set(CUSTOM_CUSTOMERS.keys()))
+    return {"count": len(all_mids), "customers": [resolve_customer_by_mid(m) for m in all_mids]}
+
+
+@app.get("/customers/{mid}")
+def get_customer(mid: str) -> dict[str, Any]:
+    return resolve_customer_by_mid(mid)
+
+
+@app.put("/customers/{mid}")
+def upsert_customer(mid: str, req: CustomerOverrideRequest) -> dict[str, Any]:
+    current = resolve_customer_by_mid(mid)
+    patch = req.model_dump(exclude_none=True)
+    current.update(patch)
+    current["mid"] = mid.strip()
+    current["source"] = "custom_override"
+    if "displayName" in patch and "firstName" not in patch:
+        current["firstName"] = current["displayName"].split()[0]
+    current["totalPortfolioCents"] = (
+        int(current["cashCents"]) + int(current["equityCents"]) + int(current["fixedIncomeCents"])
+    )
+    if "missingBeneficiaryAccounts" in patch:
+        current["beneficiaryStatus"] = "missing" if current["missingBeneficiaryAccounts"] else "on_file"
+    CUSTOM_CUSTOMERS[current["mid"]] = current
+    record_call(f"PUT /customers/{mid}", patch, f"Updated MID {mid} profile override")
+    return current
 
 
 @app.get("/calls")
@@ -276,14 +478,22 @@ def list_contexts(mid: Optional[str] = Query(default=None)) -> dict[str, Any]:
     CALL_COUNTS["contexts"] += 1
     active = [c for c in RAW_CONTEXTS["contexts"] if c.get("active")]
     if mid:
+        customer = resolve_customer_by_mid(mid)
         filtered = []
         for c in active:
-            base_ids = BASE_BY_CONTEXT.get(c["contextId"], [])
-            if base_ids and all(find_suppression(mid, c["contextId"], cid) is not None for cid in base_ids):
+            cid = c["contextId"]
+            base_ids = BASE_BY_CONTEXT.get(cid, [])
+            if base_ids and all(find_suppression(mid, cid, tid) is not None for tid in base_ids):
                 continue
             filtered.append(c)
         active = filtered
-    record_call("GET /contexts", {"mid": mid} if mid else {}, f"Returned {len(active)} active topics" + (f" (filtered for {mid})" if mid else ""))
+        record_call(
+            "GET /contexts",
+            {"mid": mid, "fundingStatus": customer["fundingStatus"]},
+            f"Returned {len(active)} active topics for {mid} ({customer['displayName']})",
+        )
+    else:
+        record_call("GET /contexts", {}, f"Returned {len(active)} active topics")
     return {
         "schemaVersion": RAW_CONTEXTS["schemaVersion"],
         "catalogVersion": RAW_CONTEXTS["catalogVersion"],
@@ -291,11 +501,62 @@ def list_contexts(mid: Optional[str] = Query(default=None)) -> dict[str, Any]:
     }
 
 
+@app.post("/scores")
+def score_contexts(req: ScoresRequest) -> dict[str, Any]:
+    CALL_COUNTS["scores"] += 1
+    customer = resolve_customer_by_mid(req.mid)
+    mid_scores = customer.get("propensityScores", {})
+
+    # Check scenario-specific propensity overrides from fixtures/propensity.json
+    scenario_override = None
+    if req.scenarioId:
+        for ov in RAW_PROPENSITY.get("overrides", []):
+            if ov.get("personaId") == customer["personaId"] and ov.get("scenarioId") == req.scenarioId:
+                scenario_override = ov.get("scores")
+                break
+
+    if scenario_override is None and req.scenarioId == "propensity-unavailable":
+        record_call("POST /scores", req.model_dump(), f"Propensity unavailable for {req.mid} ({req.scenarioId})")
+        return {
+            "version": RAW_PROPENSITY.get("version", "fastapi-ts-1.2"),
+            "classification": "synthetic_advisory",
+            "status": "unavailable",
+            "scores": [],
+        }
+
+    scores = []
+    for cid in req.contextIds:
+        if isinstance(scenario_override, dict) and cid in scenario_override:
+            score = scenario_override[cid]
+        elif cid in mid_scores:
+            score = mid_scores[cid]
+        elif cid == "next-step" and customer["fundingStatus"] == "unfunded":
+            score = 0.95
+        elif cid == "learning" and customer["missingBeneficiaryAccounts"]:
+            score = 0.88
+        else:
+            score = 0.50
+        scores.append({"contextId": cid, "score": score})
+
+    record_call(
+        "POST /scores",
+        req.model_dump(),
+        f"Scored {len(scores)} topics for {req.mid} ({customer['displayName']})",
+    )
+    return {
+        "version": RAW_PROPENSITY.get("version", "fastapi-ts-1.2"),
+        "classification": "synthetic_advisory",
+        "status": "available",
+        "scores": scores,
+    }
+
+
 @app.post("/session/bootstrap")
 def session_bootstrap(req: SessionBootstrapRequest) -> dict[str, Any]:
-    """Steps 4-6 collapsed into one session-start call."""
+    """Steps 4-6 collapsed into one MID-driven session-start call."""
     started = time.time()
     CALL_COUNTS["bootstrap"] += 1
+    customer = resolve_customer_by_mid(req.mid)
     contexts = list_contexts(mid=req.mid if req.filterCatalogForCustomer else None)
     context_ids = [c["contextId"] for c in contexts["contexts"]]
     propensity = (
@@ -310,7 +571,7 @@ def session_bootstrap(req: SessionBootstrapRequest) -> dict[str, Any]:
     record_call(
         "POST /session/bootstrap",
         req.model_dump(),
-        f"Collapsed bootstrap for {req.mid}: {len(context_ids)} topics, {len(pending['contentIds'])} pending actions ({elapsed_ms}ms)",
+        f"MID={req.mid} ({customer['displayName']}) -> {len(context_ids)} topics, {len(pending['contentIds'])} pending ({elapsed_ms}ms)",
     )
     return {
         "mid": req.mid,
@@ -319,6 +580,7 @@ def session_bootstrap(req: SessionBootstrapRequest) -> dict[str, Any]:
         "decisionId": pending["decisionId"],
         "ttlSeconds": pending["ttlSeconds"],
         "expiresAt": pending["expiresAt"],
+        "customerFacts": pending["customerFacts"],
         "contexts": contexts,
         "propensity": propensity,
         "pendingActions": pending,
@@ -362,46 +624,13 @@ def verify_output(req: VerifyOutputRequest) -> dict[str, Any]:
     }
 
 
-@app.post("/scores")
-def score_contexts(req: ScoresRequest) -> dict[str, Any]:
-    CALL_COUNTS["scores"] += 1
-    persona = PERSONAS_BY_MID.get(req.mid, PERSONAS_BY_MID["DEMO-MID-1001"])
-    scores = []
-    for cid in req.contextIds:
-        if cid == "next-step" and persona["fundingStatus"] == "unfunded":
-            score = 0.94
-        elif cid == "learning" and persona["missingBeneficiaryAccounts"]:
-            score = 0.88
-        elif cid == "portsum":
-            score = 0.79
-        else:
-            score = 0.55
-        scores.append({"contextId": cid, "score": score})
-
-    record_call("POST /scores", req.model_dump(), f"Scored {len(scores)} topics for {req.mid}")
-    return {
-        "version": "fastapi-ts-1.0",
-        "classification": "synthetic_advisory",
-        "status": "available",
-        "scores": scores,
-    }
-
-
 @app.post("/select")
 def select_treatments(req: SelectRequest) -> dict[str, Any]:
     CALL_COUNTS["select"] += 1
-    persona = PERSONAS_BY_MID.get(
-        req.mid,
-        {
-            "firstName": "Member",
-            "displayName": req.mid,
-            "fundingStatus": req.fundingStatus or "funded",
-            "cashCents": 10000_00,
-            "missingBeneficiaryAccounts": set(),
-        },
-    )
-    effective_funding = req.fundingStatus or persona["fundingStatus"]
-    cash_cents = req.overrideCashCents if req.overrideCashCents is not None else persona["cashCents"]
+    customer = resolve_customer_by_mid(req.mid)
+    effective_funding = req.fundingStatus or customer["fundingStatus"]
+    cash_cents = req.overrideCashCents if req.overrideCashCents is not None else int(customer["cashCents"])
+    missing_ben_set = set(customer.get("missingBeneficiaryAccounts", []))
 
     base_ids = list(BASE_BY_CONTEXT.get(req.context, ["beneficiary_update"]))
     eligible_ids: list[str] = []
@@ -422,7 +651,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
             )
             continue
 
-        # 2. Evaluate CCRE eligibility rules
+        # 2. Evaluate MID-specific CCRE eligibility rules
         if cid == "fund_account":
             if effective_funding == "unfunded":
                 eligible_ids.append(cid)
@@ -431,7 +660,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                         "name": "Unfunded Account Funding Rule (Python TS)",
                         "contentId": cid,
                         "outcome": "matched",
-                        "reason": "Account fundingStatus == unfunded",
+                        "reason": f"MID {req.mid}: account.funding_status == unfunded",
                     }
                 )
                 workflow_recs.append(
@@ -449,15 +678,11 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                         "name": "Unfunded Account Funding Rule (Python TS)",
                         "contentId": cid,
                         "outcome": "excluded",
-                        "reason": "Account is already funded",
+                        "reason": f"MID {req.mid}: account is already funded",
                     }
                 )
         elif cid == "beneficiary_update":
-            needs_ben = (
-                (req.accountId in persona["missingBeneficiaryAccounts"])
-                if req.accountId
-                else bool(persona["missingBeneficiaryAccounts"])
-            )
+            needs_ben = (req.accountId in missing_ben_set) if req.accountId else bool(missing_ben_set)
             if needs_ben:
                 eligible_ids.append(cid)
                 ccre_results.append(
@@ -465,7 +690,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                         "name": "Missing Beneficiary Rule (Python TS)",
                         "contentId": cid,
                         "outcome": "matched",
-                        "reason": f"Missing beneficiary on {req.accountId or 'retirement account'}",
+                        "reason": f"MID {req.mid}: missing beneficiary on {req.accountId or ', '.join(sorted(missing_ben_set))}",
                     }
                 )
             else:
@@ -474,7 +699,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                         "name": "Missing Beneficiary Rule (Python TS)",
                         "contentId": cid,
                         "outcome": "excluded",
-                        "reason": "Beneficiary already on file",
+                        "reason": f"MID {req.mid}: beneficiary on file (or no retirement accounts)",
                     }
                 )
         elif cid == "cash_sweep_offer":
@@ -485,7 +710,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                         "name": "High Cash Reserve Rule (Python TS)",
                         "contentId": cid,
                         "outcome": "matched",
-                        "reason": f"Cash ${cash_cents // 100:,} > $10,000 threshold",
+                        "reason": f"MID {req.mid}: cash ${cash_cents // 100:,} > $10,000 threshold",
                         "cashAboveCents": 10_000_00,
                     }
                 )
@@ -495,7 +720,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                         "name": "High Cash Reserve Rule (Python TS)",
                         "contentId": cid,
                         "outcome": "excluded",
-                        "reason": f"Cash ${cash_cents // 100:,} <= $10,000 threshold",
+                        "reason": f"MID {req.mid}: cash ${cash_cents // 100:,} <= $10,000 threshold",
                     }
                 )
         else:
@@ -505,7 +730,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                     "name": "Default Eligibility (Python TS)",
                     "contentId": cid,
                     "outcome": "matched",
-                    "reason": f"Eligible in context '{req.context}'",
+                    "reason": f"MID {req.mid}: eligible in context '{req.context}'",
                 }
             )
 
@@ -519,7 +744,7 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
                     "name": "Empathy & Hardship Guardrail (Python TS)",
                     "contentId": cid,
                     "outcome": "excluded",
-                    "reason": "Suppressed promotional treatment due to empathy/hardship signal",
+                    "reason": f"MID {req.mid}: suppressed promotional treatment due to empathy/hardship signal",
                 }
             )
 
@@ -538,14 +763,14 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
         allowed_tools.append("demo.balance.read@1.0.0")
     if req.context == "portsum" or "portfolio_summary" in eligible_ids:
         allowed_tools.append("portfolio.snapshot.read@1.0.0")
-    if req.context == "goals" or "home_buying_goal" in eligible_ids:
+    if req.context == "goals" or "home_down_payment_progress" in eligible_ids:
         allowed_tools.extend(["goal.progress.read@1.0.0", "goal.savings.preview@1.0.0"])
     if req.context == "learning" or "beneficiary_update" in eligible_ids:
         allowed_tools.append("retirement.accounts.read@1.0.0")
     if ("fund_account" in eligible_ids or workflow_recs) and not suppress_promos:
         allowed_tools.extend(["account.funding.options.read@1.0.0", "account.funding.status.read@1.0.0", "account.funding.preview@1.0.0"])
 
-    directives: list[str] = []
+    directives: list[str] = [f"resolved_for_mid:{req.mid}", f"customer_source:{customer['source']}"]
     if suppress_promos:
         directives.extend(["suppress_promotions_hardship", "lead_with_empathy"])
     if req.candidates and len(req.candidates) > 1:
@@ -592,13 +817,34 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
     rendered_entries = [
         entry
         for cid in eligible_ids
-        if (entry := enrich_content_entry(cid, persona, req.context, req.accountId)) is not None
+        if (entry := enrich_content_entry(cid, customer, req.context, req.accountId, cash_cents)) is not None
     ]
+
+    portfolio_snapshot = {
+        "asOf": RAW_PORTFOLIOS.get("asOf", "2026-11-22T00:00:00Z"),
+        "currency": RAW_PORTFOLIOS.get("currency", "USD"),
+        "cashCents": cash_cents,
+        "equityCents": int(customer["equityCents"]),
+        "fixedIncomeCents": int(customer["fixedIncomeCents"]),
+    }
+
+    customer_facts = {
+        "mid": customer["mid"],
+        "displayName": customer["displayName"],
+        "source": customer["source"],
+        "fundingStatus": effective_funding,
+        "beneficiaryStatus": customer["beneficiaryStatus"],
+        "cashUsd": cash_cents // 100,
+        "totalPortfolioUsd": (cash_cents + int(customer["equityCents"]) + int(customer["fixedIncomeCents"])) // 100,
+        "goalSavedUsd": int(customer["goalSavedCents"]) // 100,
+        "goalTargetUsd": int(customer["goalTargetCents"]) // 100,
+        "missingBeneficiaryAccounts": sorted(missing_ben_set),
+    }
 
     record_call(
         "POST /select",
         req.model_dump(),
-        f"MID={req.mid} ctx={req.context} dec={decision_id} -> {len(eligible_ids)} eligible, {len(allowed_tools)} tools",
+        f"MID={req.mid} ({customer['displayName']}) ctx={req.context} dec={decision_id} -> {eligible_ids}",
     )
 
     return {
@@ -608,12 +854,13 @@ def select_treatments(req: SelectRequest) -> dict[str, Any]:
         "allowedTools": allowed_tools,
         "directives": directives,
         "arbitratedRecommendations": arbitrated,
+        "customerFacts": customer_facts,
         "contentIds": eligible_ids,
         "ccre": {
             "beforeRules": base_ids,
             "results": ccre_results,
         },
-        "portfolio": None,
+        "portfolio": portfolio_snapshot,
         "workflowMatches": [],
         "actionMatches": [],
         "recommendations": {
@@ -646,7 +893,7 @@ def record_outcome(req: OutcomeRequest) -> dict[str, Any]:
     record_call(
         "POST /outcomes",
         req.model_dump(),
-        f"Recorded '{req.event}' for {req.treatmentId} (suppressed={entry['suppressed']})",
+        f"Recorded '{req.event}' for MID={req.mid} treatment={req.treatmentId} (suppressed={entry['suppressed']})",
     )
     return entry
 
