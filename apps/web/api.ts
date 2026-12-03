@@ -1050,6 +1050,33 @@ export const api = {
       "/api/admin/senergy-reset",
       subjectId ? { subjectId } : {},
     ),
+  sevolveState: () =>
+    request<{
+      state: import("../../packages/sevolve").SevolveStateView;
+      snapshot: import("../../packages/sevolve").SevolveTelemetrySnapshot;
+    }>("/api/admin/sevolve"),
+  saveSevolveConfig: (patch: {
+    mode?: import("../../packages/sevolve").SevolveMode;
+    intervalSeconds?: number;
+    minGoldenPassRatePct?: number;
+  }) =>
+    request<{
+      state: import("../../packages/sevolve").SevolveStateView;
+      snapshot: import("../../packages/sevolve").SevolveTelemetrySnapshot;
+    }>("/api/admin/sevolve-config", patch),
+  runSevolveCycle: () =>
+    request<{
+      cycle: import("../../packages/sevolve").SevolveCycleRun;
+      generated: import("../../packages/sevolve").SevolveProposal[];
+      state: import("../../packages/sevolve").SevolveStateView;
+      snapshot: import("../../packages/sevolve").SevolveTelemetrySnapshot;
+    }>("/api/admin/sevolve-cycle", {}),
+  decideSevolveProposal: (id: string, action: "apply" | "reject" | "rollback") =>
+    request<{
+      proposal: import("../../packages/sevolve").SevolveProposal;
+      state: import("../../packages/sevolve").SevolveStateView;
+      snapshot: import("../../packages/sevolve").SevolveTelemetrySnapshot;
+    }>("/api/admin/sevolve-action", { id, action }),
   workflowCopilot: (input: {
     message: string;
     currentWorkflow?: WorkflowDefinitionUpsertInput;

@@ -9,6 +9,7 @@ import { runSketchToUi, sketchToUiRequestSchema } from "./sketch-to-ui";
 import { createStudioHandler } from "@sfield/studio";
 import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/admin-studio";
 import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
+import { SevolveEngine } from "../../packages/sevolve";
 import { handleCollaborationAndProtocolRoutes } from "./routes/collaboration";
 import { handleDomainsOpsSalesRoutes } from "./routes/domains-ops-sales";
 import { handleIntegrationsAndPznRoutes } from "./routes/integrations-pzn";
@@ -276,6 +277,7 @@ export async function startApp(options: Options) {
   const widgetLibrary = widgetLibraries.wealth;
   const selfServicePzn = new SelfServicePznStore(options.dataDir);
   const senergy = new SenergyEngine({ storagePath: join(options.dataDir, "senergy.json"), now });
+  const sevolve = new SevolveEngine({ storagePath: join(options.dataDir, "sevolve.json"), now });
   const pznDecisionPlane = new PznDecisionPlane();
   const experienceComposer = new ExperienceComposerEngine(
     undefined,
@@ -1331,7 +1333,7 @@ export async function startApp(options: Options) {
       profileStore, customer360, publicationReviews, widgetLibrary, widgetLibraries,
       omnichannelStore, evalRunner, uxEvolution, tradeStore, approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore,
       workflowEngine, writeAudit, mcpExposure, integrationService, integrationTasks, systemConfig, knowledgeBase, scheduledJobs,
-      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, senergy, now, json, body, requireOperator, requireChatDomain,
+      verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, senergy, sevolve, now, json, body, requireOperator, requireChatDomain,
       authoringDomain, createChat, listAdminCustomers, buildExperienceRegistryView,
     })) return;
     if (resource === "approvals" && id === "callback" && !operation && (method === "GET" || method === "POST")) {

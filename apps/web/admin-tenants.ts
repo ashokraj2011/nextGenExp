@@ -13,6 +13,7 @@ import {
   Radio,
   Settings2,
   Shield,
+  Sparkles,
   TerminalSquare,
   UsersRound,
   Workflow,
@@ -102,6 +103,7 @@ export const ADMIN_HUBS: readonly AdminHub[] = [
     Icon: FileText,
     tabs: [
       { id: "logs", label: "Logs & Golden Evals", path: adminPaths.logs, Icon: FileText, keywords: "logs audit traces golden evals replay" },
+      { id: "sevolve", label: "sevolve Loop", path: adminPaths.sevolve, Icon: Sparkles, keywords: "sevolve self evolving homeostasis autonomous auto heal mutations" },
       { id: "inspector", label: "Inspector", path: adminPaths.inspector, Icon: TerminalSquare, keywords: "inspector raw json turn payloads" },
       { id: "sfield", label: "sfield Studio", path: adminPaths.sfieldStudio, Icon: Blocks, keywords: "sfield studio runtime contracts" },
       { id: "admin-chat", label: "Admin Chat", path: adminPaths.chat, Icon: MessageSquare, keywords: "operator chat copilot" },

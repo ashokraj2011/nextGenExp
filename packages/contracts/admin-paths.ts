@@ -20,6 +20,7 @@ export const adminPaths = {
   chat: "/admin/chat",
   gateway: "/admin/gateway",
   senergy: "/admin/senergy",
+  sevolve: "/admin/sevolve",
   sfieldStudio: "/admin/sfield-studio",
 } as const;
 

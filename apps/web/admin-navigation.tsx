@@ -71,7 +71,7 @@ export function AdminNavigation({ thread, collapsed = false }: { thread?: string
         <div className="admin-tenant-banner">
           <span className="admin-tenant-badge">Platform Control Plane</span>
           <strong>CEP Admin</strong>
-          <small>smass · sfield · sphoton · senergy</small>
+          <small>smass · sfield · sphoton · senergy · sevolve</small>
         </div>
       )}
 

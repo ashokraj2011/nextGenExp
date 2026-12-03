@@ -107,6 +107,8 @@ import { figmaMcpProbeSchema, importDesignToSphoton, probeFigmaMcpServer, sphoto
 import { goldenEvalInputSchema, goldenEvalRunRequestSchema, type GoldenEvalStore } from "../golden-eval-store";
 import { agentTriggerInputSchema, triggerWebhookBodySchema, type AgentTriggerStore } from "../agent-trigger-store";
 import { senergyBudgetPolicySchema, senergyEnforcementModeSchema, senergyStageSchema, type SenergyEngine } from "../../../packages/senergy";
+import { sevolveModeSchema, type SevolveEngine } from "../../../packages/sevolve";
+import { collectSevolveSnapshot, createSevolveExecutor } from "../sevolve-bridge";
 import { workflowDefinitionUpsertSchema } from "../../../packages/contracts/workflow-definition";
 import { SFIELD_WORKFLOW_GRAMMAR_VERSION, sfieldWorkflowJsonSchema } from "../../../packages/contracts/workflow-grammar";
 import { treatmentOutcomeEventSchema } from "../../../packages/contracts/recommendation-provider";
@@ -244,6 +246,7 @@ export interface AdminStudioRouteDeps {
   goldenEvals?: GoldenEvalStore;
   agentTriggers?: AgentTriggerStore;
   senergy?: SenergyEngine;
+  sevolve?: SevolveEngine;
   now: () => number;
   json: (res: ServerResponse, data: unknown, status?: number) => void;
   body: <S extends z.ZodTypeAny>(req: IncomingMessage, schema: S, limit?: number) => Promise<z.output<S>>;
@@ -262,7 +265,7 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     goalProgressProvider, goalStore, recommendationRegistry, opsStore, salesStore, profileStore, customer360, publicationReviews,
     widgetLibrary, widgetLibraries, omnichannelStore, evalRunner, uxEvolution, tradeStore,
     approvalStore, approvalDispatcher, secretVault, identityRbac, connectorStore, workflowEngine, writeAudit, mcpExposure, integrationService,
-    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, senergy, now, json, body,
+    integrationTasks, systemConfig, knowledgeBase, scheduledJobs, verticalFactory, piiFirewall, sphotonCatalog, toolOnboarding, customAgents, selfServicePzn, proactiveStore, goldenEvals, agentTriggers, senergy, sevolve, now, json, body,
     requireOperator, requireChatDomain, authoringDomain, createChat, listAdminCustomers,
     buildExperienceRegistryView,
   } = deps;
@@ -1500,6 +1503,72 @@ export async function handleAdminStudioRoutes(deps: AdminStudioRouteDeps): Promi
     const reset = senergy.resetUsage(payload.subjectId);
     json(res, { ...reset, summary: senergy.summarize() });
     return true;
+  }
+  if (id === "sevolve" && method === "GET") {
+    requireOperator();
+    if (!sevolve) throw new ApiError(503, "sevolve_unavailable", "sevolve homeostasis engine is not initialized.");
+    const snapshot = collectSevolveSnapshot({ store, senergy, goldenEvals, sphotonCatalog });
+    json(res, { state: sevolve.getState(snapshot), snapshot });
+    return true;
+  }
+  if (id === "sevolve-config" && method === "POST") {
+    requireOperator();
+    if (!sevolve) throw new ApiError(503, "sevolve_unavailable", "sevolve homeostasis engine is not initialized.");
+    const patch = await body(
+      req,
+      z.object({
+        mode: sevolveModeSchema.optional(),
+        intervalSeconds: z.number().int().min(15).max(86_400).optional(),
+        minGoldenPassRatePct: z.number().min(50).max(100).optional(),
+      }).strict(),
+      8 * 1024,
+    );
+    sevolve.updateConfig(patch);
+    const snapshot = collectSevolveSnapshot({ store, senergy, goldenEvals, sphotonCatalog });
+    json(res, { state: sevolve.getState(snapshot), snapshot });
+    return true;
+  }
+  if (id === "sevolve-cycle" && method === "POST") {
+    requireOperator();
+    if (!sevolve) throw new ApiError(503, "sevolve_unavailable", "sevolve homeostasis engine is not initialized.");
+    const bridgeDeps = { store, senergy, goldenEvals, sphotonCatalog };
+    const snapshot = collectSevolveSnapshot(bridgeDeps);
+    const executor = createSevolveExecutor(bridgeDeps);
+    const result = await sevolve.runCycle(snapshot, "manual", executor);
+    const afterSnapshot = collectSevolveSnapshot(bridgeDeps);
+    json(res, {
+      cycle: result.cycle,
+      generated: result.generated,
+      state: sevolve.getState(afterSnapshot),
+      snapshot: afterSnapshot,
+    });
+    return true;
+  }
+  if (id === "sevolve-action" && method === "POST") {
+    const actor = requireOperator();
+    if (!sevolve) throw new ApiError(503, "sevolve_unavailable", "sevolve homeostasis engine is not initialized.");
+    const { id: proposalId, action } = await body(
+      req,
+      z.object({
+        id: z.string().trim().min(1).max(100),
+        action: z.enum(["apply", "reject", "rollback"]),
+      }).strict(),
+      8 * 1024,
+    );
+    const bridgeDeps = { store, senergy, goldenEvals, sphotonCatalog };
+    const executor = createSevolveExecutor(bridgeDeps);
+    try {
+      const proposal = action === "apply"
+        ? await sevolve.applyProposal(proposalId, actor, executor)
+        : action === "rollback"
+          ? await sevolve.rollbackProposal(proposalId, actor, executor)
+          : sevolve.rejectProposal(proposalId, actor);
+      const afterSnapshot = collectSevolveSnapshot(bridgeDeps);
+      json(res, { proposal, state: sevolve.getState(afterSnapshot), snapshot: afterSnapshot });
+      return true;
+    } catch (err) {
+      throw new ApiError(400, "sevolve_action_error", err instanceof Error ? err.message : "Could not process evolution proposal.");
+    }
   }
   if (id === "workflow-grammar" && method === "GET") {
     requireOperator();
