@@ -321,7 +321,7 @@ export function Chat({
       rendered,
     }}>
       <ConversationControls.Provider value={{
-        latest, pending, adminChat, activeProfile, progressHistory, expertiseMode, pinnedTurnId,
+        latest, turns: conversation?.turns ?? [], pending, adminChat, activeProfile, progressHistory, expertiseMode, pinnedTurnId,
         pinnedMenuTurnIds: new Set(pinnedCards.map((c) => c.sourceTurnId).filter((v): v is string => Boolean(v))),
         pinCanvas: (t) => { onToggleFutures(false); pinCanvas(t); },
         clipToMenu: onClipToMenu,

@@ -5,7 +5,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { MessagePrimitive, useAui, useAuiState } from "@assistant-ui/react";
 import {
-  ArrowRight, ArrowUpRight, BookOpenText, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GraduationCap, House, Layers, ListChecks, Lock, MapPin,
+  ArrowRight, ArrowUpRight, BookOpenText, Check, CheckCircle2, ChevronLeft, ChevronRight, Clock, Columns2, Compass, GitBranch, GraduationCap, House, Layers, ListChecks, Lock, MapPin,
   PanelRightOpen, Pin, RotateCcw, ThumbsDown, ThumbsUp, X, XCircle,
 } from "lucide-react";
 import {
@@ -27,6 +27,7 @@ import { LabMark } from "../lab-mark";
 import { LiveGroundingBar } from "../live-grounding";
 import { ExpertiseTurnBanner } from "../nextgen-chat-features";
 import { PortfolioHistory } from "../portfolio-history";
+import { isPromptFlowRequest, PromptFlowDiagram } from "../prompt-flow-diagram";
 import { ReasoningPanel } from "../reasoning-panel";
 import { LiveReplyContext } from "../surface";
 import { LiveCardHandoffContext, staggerIndexStyle, useCardEntrance } from "./card-motion";
@@ -42,6 +43,7 @@ export function StarterPrompts({ disabled, adminChat }: { disabled: boolean; adm
 
   const starters = [
     ...(adminChat ? [{ Icon: BookOpenText, label: "Create a rule", message: "Create a rule" }] : []),
+    ...(!adminChat ? [{ Icon: GitBranch, label: "Prompt flow diagram", message: "Show the flow of my prompt in a diagram." }] : []),
     { Icon: BookOpenText, label: "Explain a concept", message: "Explain the balance labels." },
     { Icon: Columns2, label: "Compare two terms", message: "Compare available and current balance." },
     { Icon: ListChecks, label: "Guide me through a task", message: "Walk me through the transfer steps." },
@@ -713,7 +715,7 @@ function InvokedAgentFactsCard({
 export function AssistantMessage() {
   const turn = useAuiState((state) => state.message.metadata.custom?.turn as TurnView | undefined);
   const {
-    latest, pending, adminChat, activeProfile, progressHistory, expertiseMode, pinnedTurnId, pinnedMenuTurnIds,
+    latest, turns: conversationTurns, pending, adminChat, activeProfile, progressHistory, expertiseMode, pinnedTurnId, pinnedMenuTurnIds,
     pinCanvas, clipToMenu, branchTurn, retry, feedback, followTurn, runPrompt, previewFunding, selectConversation,
   } = useContext(ConversationControls);
   const element = useRef<HTMLDivElement>(null);
@@ -721,6 +723,7 @@ export function AssistantMessage() {
   const isLiveReply = arrivedLive && !adminChat;
   const [introTextDone, setIntroTextDone] = useState(!isLiveReply);
   const [arbOpen, setArbOpen] = useState(false);
+  const [flowDiagramOpen, setFlowDiagramOpen] = useState(false);
   const [dismissedNbaId, setDismissedNbaId] = useState<string>();
   const [liveSyncPulse, setLiveSyncPulse] = useState(false);
   const lastLiveSyncRev = useRef(turn?.liveSync?.revision ?? 0);
@@ -810,6 +813,11 @@ export function AssistantMessage() {
     && invokedAgent?.handle !== "session-summary"
     && Boolean(portfolioHistory && portfolioHistory.length >= 2)
     && (askedForGrowthGraph || Boolean(invokedAgent?.toolsUsed.includes("portfolio.snapshot.read@1.0.0")));
+  const askedForPromptFlow = isPromptFlowRequest(turn.message);
+  const showPromptFlowDiagram =
+    !adminChat
+    && turn.status === "completed"
+    && (askedForPromptFlow || flowDiagramOpen);
 
   return (
     <MessagePrimitive.Root ref={element} className="assistant-message"
@@ -893,6 +901,15 @@ export function AssistantMessage() {
                   {showStandaloneGrowthGraph && portfolioHistory && (
                     <PortfolioHistory history={portfolioHistory} autoPlay={isLiveReply} title="Portfolio growth over time" />
                   )}
+                  {showPromptFlowDiagram && (
+                    <PromptFlowDiagram
+                      turns={conversationTurns ?? [turn]}
+                      currentTurn={turn}
+                      personaLabel={activeProfile?.displayName}
+                      personaMid={activeProfile?.personaId}
+                      compact={!askedForPromptFlow}
+                    />
+                  )}
                   {governedEditCard}
                   {continuityCard}
                 </SmoothSurfaceHost>
@@ -936,6 +953,18 @@ export function AssistantMessage() {
                       );
                     })()}
                   </>
+                )}
+                {!adminChat && !askedForPromptFlow && (
+                  <button
+                    type="button"
+                    className={"reply-canvas-btn" + (flowDiagramOpen ? " is-active" : "")}
+                    aria-pressed={flowDiagramOpen}
+                    title="Show the live end-to-end execution flow diagram for this prompt"
+                    onClick={() => setFlowDiagramOpen((v) => !v)}
+                  >
+                    <GitBranch size={13} aria-hidden="true" />
+                    {flowDiagramOpen ? "Hide flow diagram" : "Flow diagram"}
+                  </button>
                 )}
                 {adminChat && arb && (
                   <button

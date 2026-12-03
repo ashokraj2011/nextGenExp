@@ -1,4 +1,4 @@
-import { ChartPie, GraduationCap, Scale } from "lucide-react";
+import { ChartPie, GitBranch, GraduationCap, Scale } from "lucide-react";
 
 export const planningTopics = [
   {
@@ -8,6 +8,14 @@ export const planningTopics = [
     description: "See your cash, holdings, and allocation.",
     prompt: "Let me know my portfolio summary.",
     Icon: ChartPie,
+  },
+  {
+    id: "prompt-flow",
+    name: "Prompt flow",
+    title: "Prompt execution flow diagram",
+    description: "See how your prompt flows across sfield, senergy, smass, TS, and sphoton.",
+    prompt: "Show the flow of my prompt in a diagram.",
+    Icon: GitBranch,
   },
   {
     id: "retirement",

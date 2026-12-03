@@ -9,6 +9,7 @@ import { SlashCommandService, type SlashCommandDefinition } from "@sfield/core";
 export const DEFAULT_CEP_SLASH_COMMANDS: SlashCommandDefinition[] = [
   { command: "/summary", label: "Summarize session", hint: "Recap everything done in this session, takeaways & next steps", action: "prompt", prompt: "@session-summary Summarize everything done in this session, key takeaways, and next steps" },
   { command: "/portfolio", label: "Portfolio summary", hint: "Show balances & allocation mix", action: "prompt", prompt: "Let me know my portfolio summary.", domain: "wealth" },
+  { command: "/flow", label: "Prompt flow diagram", hint: "Show the end-to-end execution flow of your prompt in a diagram", action: "prompt", prompt: "Show the flow of my prompt in a diagram.", domain: "wealth" },
   { command: "/growth", label: "Play portfolio growth", hint: "Animated portfolio growth graph over time", action: "prompt", prompt: "@portfolio-analyst Show my portfolio growth over time", domain: "wealth" },
   { command: "/goal", label: "Home-buying goal", hint: "Track savings progress & target", action: "prompt", prompt: "Show my home-buying goal and savings progress.", domain: "wealth" },
   { command: "/plan", label: "2-year savings plan", hint: "Interactive contribution simulator", action: "prompt", prompt: "I want to buy a house in two years. Show me how close I am and help me explore a savings plan.", domain: "wealth" },

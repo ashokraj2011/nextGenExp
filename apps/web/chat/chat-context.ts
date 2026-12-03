@@ -17,6 +17,7 @@ export const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", 
 
 export type ConversationOperations = {
   latest?: TurnView;
+  turns?: TurnView[];
   pending: boolean;
   adminChat: boolean;
   activeProfile?: DemoPersona;

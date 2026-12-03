@@ -663,6 +663,36 @@ export class ExperienceService {
         if (!await this.runCustomerWorkflow(runtime, current(), launch, signal)) throw new TurnFailure("workflow_unavailable");
         return;
       }
+      // Prompt execution flow diagram request in Wealth chat: return crisp summary paired with live interactive SVG flow diagram
+      if (
+        !initial.workflow
+        && !workspaceContext
+        && /\b(flow\s+of\s+(?:the\s+|my\s+|this\s+|a\s+)?prompt|prompt\s+(?:execution\s+)?flow|show\s+(?:the\s+)?(?:prompt\s+)?flow\s+(?:in\s+(?:a\s+)?)?diagram|how\s+(?:did|does)\s+(?:my|this|a)\s+prompt\s+flow|prompt\s+diagram)\b/i.test(initial.public.message)
+      ) {
+        const conv = this.store.conversation(initial.scope.conversationId, initial.scope.principalId);
+        const persona = findProfileById(conv.personaId);
+        const priorTurns = await this.conversationTurns(conv);
+        const priorSubstantive = [...priorTurns]
+          .reverse()
+          .find((t) => t.id !== id && t.status === "completed");
+        const inspectedPrompt = priorSubstantive ? `“${priorSubstantive.message}”` : `“${initial.public.message}”`;
+        const who = persona ? `${persona.displayName} (${persona.syntheticMid})` : "your session";
+        const replyText =
+          `Here is the live end-to-end execution flow diagram for ${inspectedPrompt} (${who}). `
+          + `Click any stage below to inspect live telemetry across sfield (PII & grants), senergy (quota gate), smass (Customer 360 & tools), Treatment Selector (tool narrowing), sphoton (A2UI surface), and sevolve (claim verification & homeostasis), or click Replay Flow to animate each hop.`;
+        const now = this.now();
+        this.store.update(id, (row) => {
+          row.public.semanticRoute = {
+            capabilityId: "prompt_flow_diagram",
+            capabilityLabel: "Prompt Execution Flow Diagram",
+            method: "deterministic",
+            confidence: 0.99,
+            reasoning: "User requested an end-to-end execution flow diagram for their prompt.",
+          };
+        });
+        this.store.finish(id, { type: "completed", result: compileChatReply(replyText, "reply", now + DECISION_TTL) }, now);
+        return;
+      }
       // Explicit @agent mention routing: executes strictly within the saved agent's RBAC, tool scope & governance mode
       if (!initial.workflow && !workspaceContext && domainTools?.customAgents) {
         const mention = parseAgentMention(initial.public.message);
