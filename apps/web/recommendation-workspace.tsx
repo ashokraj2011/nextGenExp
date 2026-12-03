@@ -8,6 +8,7 @@ import {
   FileText,
   Layers,
   LayoutDashboard,
+  MessageSquare,
   PanelLeft,
   PanelLeftClose,
   Play,
@@ -19,6 +20,7 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   X,
 } from "lucide-react";
 import { wealthRecommendationsTopic } from "../../packages/contracts/self-service-pzn";
@@ -46,7 +48,7 @@ import "./customer-workbench.css";
 import "./recommendation-studio.css";
 import "./recommendation-workspace.css";
 
-type WorkspaceSection = "summary" | "contexts" | "rules" | "dictionary" | "live_ts" | "approvals";
+type WorkspaceSection = "chat" | "contexts" | "rules" | "dictionary" | "live_ts" | "approvals";
 
 type RecMessage = {
   id: string;
@@ -99,12 +101,39 @@ function formatRichText(text: string) {
 }
 
 const SECTION_TABS: { id: WorkspaceSection; label: string; Icon: typeof LayoutDashboard }[] = [
-  { id: "summary", label: "Summary", Icon: LayoutDashboard },
+  { id: "chat", label: "Chat", Icon: MessageSquare },
   { id: "contexts", label: "Contexts & Contents", Icon: Layers },
   { id: "rules", label: "Rules", Icon: SlidersHorizontal },
   { id: "dictionary", label: "Dictionary", Icon: BookOpen },
   { id: "live_ts", label: "Live TS", Icon: Play },
   { id: "approvals", label: "Approvals", Icon: ShieldCheck },
+];
+
+const CHAT_STARTERS = [
+  {
+    title: "Contexts & Attached Contents",
+    subtitle: "Inspect active contexts, attached content, and rules",
+    prompt: "Show all contexts with attached contents and rules",
+    Icon: Layers,
+  },
+  {
+    title: "Define a Rule",
+    subtitle: "Open the interactive TS rule builder bound to Data Dictionary",
+    prompt: "Open the interactive rule builder widget",
+    Icon: SlidersHorizontal,
+  },
+  {
+    title: "Create & Publish Content",
+    subtitle: "Author a Treasury Ladder recommendation for cash > $20k and publish",
+    prompt: "Create a Treasury Ladder recommendation for customers with cash over $20,000, attach it to context treasury_nudge, and publish it",
+    Icon: FileText,
+  },
+  {
+    title: "Test Live TS (MID)",
+    subtitle: "Compare resolved treatments for Alice Morgan & Jordan Lee",
+    prompt: `Test ${wealthRecommendationsTopic.displayName} for Alice Morgan and Jordan Lee`,
+    Icon: Play,
+  },
 ];
 
 const RAIL_TOPICS = [
@@ -121,7 +150,7 @@ export function RecommendationWorkspace() {
   const [error, setError] = useState("");
   const [threads, setThreads] = useState<RecThread[]>(() => loadStoredThreads());
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [section, setSection] = useState<WorkspaceSection>("summary");
+  const [section, setSection] = useState<WorkspaceSection>("chat");
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [railOpen, setRailOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
@@ -132,6 +161,7 @@ export function RecommendationWorkspace() {
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -170,39 +200,84 @@ export function RecommendationWorkspace() {
     return q ? threads.filter((t) => t.title.toLowerCase().includes(q)) : threads;
   }, [threads, searchQuery]);
 
+  function startNewChat() {
+    if (busy) return;
+    setSection("chat");
+    setRailOpen(false);
+    setInput("");
+    const existingEmpty = threads.find((t) => t.messages.length === 0);
+    if (existingEmpty) {
+      setActiveThreadId(existingEmpty.id);
+    } else {
+      const newId = "rec_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
+      const draft: RecThread = {
+        id: newId,
+        title: "New chat",
+        updatedAt: Date.now(),
+        activeContextId: workspace?.contexts[0]?.contextId,
+        messages: [],
+      };
+      setThreads((prev) => [draft, ...prev].slice(0, 20));
+      setActiveThreadId(newId);
+    }
+    setTimeout(() => composerRef.current?.focus(), 20);
+  }
+
+  function deleteThread(id: string) {
+    if (busy) return;
+    setThreads((prev) => {
+      const next = prev.filter((t) => t.id !== id);
+      if (activeThreadId === id) {
+        setActiveThreadId(next[0]?.id ?? null);
+      }
+      return next;
+    });
+  }
+
   async function sendPrompt(overrideText?: string) {
     const trimmed = (overrideText ?? input).trim();
     if (!trimmed || busy || !workspace) return;
     setInput("");
     setRailOpen(false);
+    setSection("chat");
 
     const nowTs = timeFormat.format(new Date());
     const userMsg: RecMessage = { id: "u_" + Date.now(), role: "user", text: trimmed, timestamp: nowTs };
 
     let targetThreadId = activeThreadId;
+    const existing = threads.find((t) => t.id === targetThreadId);
     let historyForApi: { role: "user" | "assistant"; text: string }[] = [];
-    let activeCtx = activeThread?.activeContextId ?? workspace.contexts[0]?.contextId;
+    let activeCtx = existing?.activeContextId ?? workspace.contexts[0]?.contextId;
+    const autoTitle = trimmed.length > 42 ? trimmed.slice(0, 42) + "…" : trimmed;
 
-    if (!targetThreadId) {
-      const newId = "rec_" + Date.now().toString(36);
+    if (!existing) {
+      const newId = "rec_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6);
       const created: RecThread = {
         id: newId,
-        title: trimmed.length > 42 ? trimmed.slice(0, 42) + "…" : trimmed,
+        title: autoTitle,
         updatedAt: Date.now(),
         activeContextId: activeCtx,
         messages: [userMsg],
       };
       targetThreadId = newId;
       historyForApi = [{ role: "user", text: trimmed }];
-      setThreads((prev) => [created, ...prev]);
+      setThreads((prev) => [created, ...prev].slice(0, 20));
       setActiveThreadId(newId);
     } else {
-      const existing = threads.find((t) => t.id === targetThreadId);
-      historyForApi = [...(existing?.messages ?? []), userMsg].slice(-10).map((m) => ({ role: m.role, text: m.text }));
-      activeCtx = existing?.activeContextId ?? activeCtx;
-      setThreads((prev) => prev.map((t) => (
-        t.id === targetThreadId ? { ...t, updatedAt: Date.now(), messages: [...t.messages, userMsg] } : t
-      )));
+      historyForApi = [...existing.messages, userMsg].slice(-10).map((m) => ({ role: m.role, text: m.text }));
+      activeCtx = existing.activeContextId ?? activeCtx;
+      setThreads((prev) => prev
+        .map((t) => (
+          t.id === targetThreadId
+            ? {
+                ...t,
+                title: t.messages.length === 0 ? autoTitle : t.title,
+                updatedAt: Date.now(),
+                messages: [...t.messages, userMsg],
+              }
+            : t
+        ))
+        .sort((a, b) => b.updatedAt - a.updatedAt));
     }
 
     setBusy(true);
@@ -355,27 +430,19 @@ export function RecommendationWorkspace() {
           type="button"
           className="new-conversation"
           disabled={busy}
-          onClick={() => {
-            setActiveThreadId(null);
-            setSection("summary");
-            setRailOpen(false);
-          }}
+          onClick={startNewChat}
         >
-          <Plus size={17} aria-hidden="true" />New conversation
+          <Plus size={17} aria-hidden="true" />New chat
         </button>
 
         <div className="rail-section rail-workbench-nav">
           <button
             type="button"
             className="rail-link rail-overview"
-            aria-current={!activeThread ? "page" : undefined}
-            onClick={() => {
-              setActiveThreadId(null);
-              setSection("summary");
-              setRailOpen(false);
-            }}
+            aria-current={section === "chat" && (!activeThread || activeThread.messages.length === 0) ? "page" : undefined}
+            onClick={startNewChat}
           >
-            <LayoutDashboard size={16} aria-hidden="true" />Overview
+            <MessageSquare size={16} aria-hidden="true" />Chat Home
           </button>
         </div>
 
@@ -393,22 +460,34 @@ export function RecommendationWorkspace() {
           </div>
           <nav className="rec-thread-list">
             {visibleThreads.length === 0 ? (
-              <p className="rec-empty-threads">Start a chat below or pick a widget action.</p>
+              <p className="rec-empty-threads">Click <strong>New chat</strong> or type a prompt below.</p>
             ) : (
               visibleThreads.map((t) => (
-                <button
-                  key={t.id}
-                  type="button"
-                  className="rail-link"
-                  aria-current={activeThreadId === t.id ? "page" : undefined}
-                  onClick={() => {
-                    setActiveThreadId(t.id);
-                    setRailOpen(false);
-                  }}
-                >
-                  <Sparkles size={13} aria-hidden="true" />
-                  <span className="rec-thread-title">{t.title}</span>
-                </button>
+                <div key={t.id} className={"rec-thread-row" + (section === "chat" && activeThreadId === t.id ? " is-active" : "")}>
+                  <button
+                    type="button"
+                    className="rail-link rec-thread-select"
+                    aria-current={section === "chat" && activeThreadId === t.id ? "page" : undefined}
+                    onClick={() => {
+                      setActiveThreadId(t.id);
+                      setSection("chat");
+                      setRailOpen(false);
+                    }}
+                    title={t.title}
+                  >
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span className="rec-thread-title">{t.title}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="rec-thread-del"
+                    aria-label={`Delete chat ${t.title}`}
+                    title="Delete chat"
+                    onClick={() => deleteThread(t.id)}
+                  >
+                    <Trash2 size={12} aria-hidden="true" />
+                  </button>
+                </div>
               ))
             )}
           </nav>
@@ -468,7 +547,7 @@ export function RecommendationWorkspace() {
               )}
             </div>
           )}
-          <a className="rail-account" href={adminPaths.recommendations}>
+          <a className="rail-account" href={adminPaths.tools}>
             <Settings2 size={16} aria-hidden="true" />Admin Studio
           </a>
         </div>
@@ -490,7 +569,7 @@ export function RecommendationWorkspace() {
               {activeCustomer?.displayName ?? "Recommendations"}
               <ChevronRight size={13} aria-hidden="true" />
             </span>
-            <h1>{activeThread?.title ?? SECTION_TABS.find((t) => t.id === section)?.label ?? "Summary"}</h1>
+            <h1>{section === "chat" ? (activeThread?.title ?? "New chat") : (SECTION_TABS.find((t) => t.id === section)?.label ?? "Chat")}</h1>
           </div>
 
           <div className="topbar-center">
@@ -499,11 +578,10 @@ export function RecommendationWorkspace() {
                 <button
                   key={id}
                   type="button"
-                  className={"rec-topbar-tab" + (!activeThread && section === id ? " is-active" : "")}
+                  className={"rec-topbar-tab" + (section === id ? " is-active" : "")}
                   onClick={() => {
-                    setActiveThreadId(null);
                     setSection(id);
-                    setAmbientDismissed(false);
+                    if (id !== "chat") setAmbientDismissed(false);
                   }}
                 >
                   <Icon size={14} aria-hidden="true" /> {label}
@@ -520,8 +598,8 @@ export function RecommendationWorkspace() {
           </div>
         </header>
 
-        {/* ======== AMBIENT WORKSPACE CONTEXT BAR (Identical to Wealth) ======== */}
-        {workspace && !ambientDismissed && (
+        {/* ======== AMBIENT WORKSPACE CONTEXT BAR (Only on explicit Widget Tabs, never cluttering Chat start) ======== */}
+        {workspace && section !== "chat" && !ambientDismissed && (
           <section className="embed-ambient-bar" aria-label="Ambient Recommendation Workspace Context">
             <div className="embed-ambient-top">
               <div className="embed-ambient-title">
@@ -530,7 +608,7 @@ export function RecommendationWorkspace() {
                   Ambient Workspace Context
                 </span>
                 <strong>
-                  Viewing: {activeThread ? "Live Self-Service Chat" : (SECTION_TABS.find((t) => t.id === section)?.label ?? "Summary")} · MID: {activeMid}
+                  Viewing: {SECTION_TABS.find((t) => t.id === section)?.label ?? "Workspace"} · MID: {activeMid}
                 </strong>
               </div>
               <div className="embed-ambient-right">
@@ -563,46 +641,13 @@ export function RecommendationWorkspace() {
           </section>
         )}
 
-        {/* ======== MAIN SCROLL CANVAS (OVERVIEW WIDGETS OR WEALTH-STYLE CHAT) ======== */}
+        {/* ======== MAIN SCROLL CANVAS (CLEAN CHAT START OR ON-DEMAND WIDGET TABS) ======== */}
         <div className="rec-ws-scroll pzn-studio">
           {error && <p className="pzn-error" role="alert">{error}</p>}
           {!workspace ? (
             <p className="pzn-subtitle" role="status">Loading Recommendations Workspace…</p>
-          ) : !activeThread ? (
+          ) : section !== "chat" ? (
             <div className="rec-overview-canvas">
-              {section === "summary" && (
-                <>
-                  <div className="rec-overview-banner">
-                    <h2>Recommendations Self-Service Workspace</h2>
-                    <p>
-                      Author Data Dictionary rules, manage contexts &amp; attached text contents, publish immutable snapshots, and test live Treatment Selector runs for <strong>{activeCustomer?.displayName}</strong> ({activeMid}) — powered by registered <code>sfield</code> tools.
-                    </p>
-                    <div className="pzn-rule-chips" style={{ marginTop: 10 }}>
-                      {(workspace.registeredSfieldTools ?? []).map((t) => (
-                        <span key={t.ref} className="pzn-badge is-published" title={t.description}>
-                          sfield · {t.ref} ({t.label})
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <div className="rec-widgets-stack">
-                    <ContextMatrixWidget
-                      workspace={workspace}
-                      activeMid={activeMid}
-                      onWorkspaceChange={setWorkspace}
-                      onRunPrompt={(p) => void sendPrompt(p)}
-                    />
-                    <RuleBuilderWidget
-                      workspace={workspace}
-                      activeMid={activeMid}
-                      onWorkspaceChange={setWorkspace}
-                      onRunPrompt={(p) => void sendPrompt(p)}
-                    />
-                    <LiveTsRunnerWidget workspace={workspace} activeMid={activeMid} />
-                  </div>
-                </>
-              )}
-
               {section === "contexts" && (
                 <div className="rec-widgets-stack">
                   <ContextMatrixWidget
@@ -654,6 +699,34 @@ export function RecommendationWorkspace() {
                   <ApprovalQueueWidget onWorkspaceChange={setWorkspace} onRunPrompt={(p) => void sendPrompt(p)} />
                 </div>
               )}
+            </div>
+          ) : !activeThread || activeThread.messages.length === 0 ? (
+            <div className="rec-chat-empty" aria-label="Start a new recommendation chat">
+              <div className="rec-chat-empty-badge">
+                <Sparkles size={13} aria-hidden="true" />
+                <span>PZN Self-Service Copilot · Active MID: {activeMid}</span>
+              </div>
+              <h2>What would you like to build or test?</h2>
+              <p>
+                Ask in plain English to create contexts, author content, build Data Dictionary rules, publish versions, or run live Treatment Selector evaluations for <strong>{activeCustomer?.displayName}</strong>. Widgets only appear when you ask for them—or open any tab above.
+              </p>
+              <div className="rec-chat-starter-grid">
+                {CHAT_STARTERS.map(({ title, subtitle, prompt, Icon }) => (
+                  <button
+                    key={title}
+                    type="button"
+                    className="rec-chat-starter-card"
+                    disabled={busy}
+                    onClick={() => void sendPrompt(prompt)}
+                  >
+                    <div className="rec-chat-starter-head">
+                      <Icon size={15} aria-hidden="true" />
+                      <strong>{title}</strong>
+                    </div>
+                    <span>{subtitle}</span>
+                  </button>
+                ))}
+              </div>
             </div>
           ) : (
             <div className="rec-chat-stream" aria-label="Recommendation conversation">
@@ -795,6 +868,7 @@ export function RecommendationWorkspace() {
             }}
           >
             <textarea
+              ref={composerRef}
               id="rec-workspace-composer"
               rows={1}
               value={input}
