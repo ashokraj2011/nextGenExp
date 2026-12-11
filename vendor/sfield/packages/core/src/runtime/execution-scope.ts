@@ -10,6 +10,7 @@ import type { ToolRegistry, ToolDescription } from "../registry/registry.js";
 import type { ToolPipeline } from "../pipeline/execute.js";
 import type { ApprovalService } from "../policy/approvals.js";
 import type { PolicyPreset } from "../policy/presets.js";
+import { narrowPolicyPreset } from "../policy/presets.js";
 import type { EventBus } from "./events.js";
 import { toResult } from "./run-handle.js";
 
@@ -18,6 +19,8 @@ export interface ExecutionScopeOptions {
   purpose: string;
   budget?: { maxCostMicroUsd?: number; maxToolCalls?: number };
   preset?: PolicyPreset;
+  /** Optional pinned allowlist of exact tool refs (`id@version`) permitted in this scope. */
+  allowedTools?: readonly string[];
   /** Resume an existing external scope by run id instead of opening a new one. */
   runId?: string;
 }
@@ -42,7 +45,7 @@ export interface ExecutionScope {
   registry: {
     list(): ToolDescription[];
     describe(ref: string): ToolDescription;
-    execute(ref: string, inputs: JsonObject, opts?: { callId?: string; signal?: AbortSignal }): Promise<ToolResult>;
+    execute(ref: string, inputs: JsonObject, opts?: { callId?: string; signal?: AbortSignal; presetOverride?: PolicyPreset }): Promise<ToolResult>;
   };
   /** Reports model usage made outside the harness so the scope's accounting is honest. */
   modelCall(usage: { inputTokens: number; outputTokens: number; costMicroUsd?: number; model?: string }): Promise<void>;
@@ -65,6 +68,7 @@ export class ExternalExecutionScope implements ExecutionScope {
   private renew?: NodeJS.Timeout;
   private readonly preset: PolicyPreset;
   private readonly budget: { maxCostMicroUsd: number; maxToolCalls: number };
+  private readonly allowedTools?: ReadonlySet<string>;
 
   constructor(
     private readonly deps: ExecutionScopeDeps,
@@ -74,6 +78,7 @@ export class ExternalExecutionScope implements ExecutionScope {
     this.principal = opts.principal;
     this.preset = opts.preset ?? "supervised";
     this.budget = { maxCostMicroUsd: opts.budget?.maxCostMicroUsd ?? 1_000_000, maxToolCalls: opts.budget?.maxToolCalls ?? 50 };
+    this.allowedTools = opts.allowedTools ? new Set(opts.allowedTools) : undefined;
     this.purpose = opts.purpose;
   }
   private readonly purpose: string;
@@ -148,12 +153,18 @@ export class ExternalExecutionScope implements ExecutionScope {
   }
 
   readonly registry = {
-    list: (): ToolDescription[] => this.deps.registry.list().map((d) => this.deps.registry.describe(d.ref)),
+    list: (): ToolDescription[] => this.deps.registry.list()
+      .filter((d) => !this.allowedTools || this.allowedTools.has(d.ref))
+      .map((d) => this.deps.registry.describe(d.ref)),
     describe: (ref: string): ToolDescription => this.deps.registry.describe(ref),
-    execute: async (ref: string, inputs: JsonObject, opts: { callId?: string; signal?: AbortSignal } = {}): Promise<ToolResult> => {
+    execute: async (ref: string, inputs: JsonObject, opts: { callId?: string; signal?: AbortSignal; presetOverride?: PolicyPreset } = {}): Promise<ToolResult> => {
       if (this.closed) throw new SFieldError("STATE_UNAVAILABLE", "execution scope is closed");
       const def = this.deps.registry.resolve(ref);
       if (def.source === "builtin") throw new SFieldError("ACCESS_DENIED", "built-in interaction tools are not available to external loops");
+      if (this.allowedTools && !this.allowedTools.has(def.ref)) {
+        throw new SFieldError("ACCESS_DENIED", `tool "${def.ref}" is not in the pinned allowedTools set for scope ${this.id}`, { runId: this.id });
+      }
+      const effectivePreset = narrowPolicyPreset(this.preset, opts.presetOverride);
       const p = this.deps.persistence;
       const existing = opts.callId ? await p.getCall(opts.callId) : null;
       const callId = existing?.callId ?? newId("call");
@@ -165,7 +176,7 @@ export class ExternalExecutionScope implements ExecutionScope {
         return existing.result; // confirmed result is reused, never re-executed (§16.4)
       }
       // Pinned to the scope's configuration digest, so a resumed call re-prepares to the same digest its approval names.
-      const prepared = await this.deps.pipeline.prepare({ def, inputs, principal: this.principal, runId: this.id, callId, preset: this.preset, configDigest: this.run.configDigest });
+      const prepared = await this.deps.pipeline.prepare({ def, inputs, principal: this.principal, runId: this.id, callId, preset: effectivePreset, configDigest: this.run.configDigest });
       await p.updateCall(this.id, this.claim.epoch, callId, { state: "prepared", invocation: prepared.invocation });
       let approvalId: string | undefined;
       if (prepared.approval.required) {

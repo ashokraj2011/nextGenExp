@@ -5,6 +5,18 @@ import type { ToolDefinition } from "../types/tool.js";
 
 export type PolicyPreset = "read_only" | "supervised" | "bounded_auto";
 
+const PRESET_RANK: Record<PolicyPreset, number> = {
+  read_only: 0,
+  supervised: 1,
+  bounded_auto: 2,
+};
+
+/** Monotone non-escalation: returns the stricter of two presets (never widens privileges). */
+export function narrowPolicyPreset(ceiling: PolicyPreset, requested?: PolicyPreset): PolicyPreset {
+  if (!requested) return ceiling;
+  return PRESET_RANK[requested] <= PRESET_RANK[ceiling] ? requested : ceiling;
+}
+
 const ALLOWED: Record<PolicyPreset, readonly Effect[]> = {
   read_only: ["read"],
   supervised: ["read", "write", "destructive"],

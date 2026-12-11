@@ -10,6 +10,8 @@ import { createStudioHandler } from "@sfield/studio";
 import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/admin-studio";
 import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
 import { SevolveEngine } from "../../packages/sevolve";
+import { createUccRuntime, type UccRuntime } from "./ucc-runtime";
+import { compositionIrSchema } from "../../packages/composition";
 import { handleCollaborationAndProtocolRoutes } from "./routes/collaboration";
 import { handleDomainsOpsSalesRoutes } from "./routes/domains-ops-sales";
 import { handleIntegrationsAndPznRoutes } from "./routes/integrations-pzn";
@@ -278,6 +280,16 @@ export async function startApp(options: Options) {
   const selfServicePzn = new SelfServicePznStore(options.dataDir);
   const senergy = new SenergyEngine({ storagePath: join(options.dataDir, "senergy.json"), now });
   const sevolve = new SevolveEngine({ storagePath: join(options.dataDir, "sevolve.json"), now });
+  let uccPromise: Promise<UccRuntime> | null = null;
+  const getUccRuntime = () => {
+    if (!uccPromise) {
+      uccPromise = createUccRuntime({
+        portfolios: options.portfolioSnapshots,
+        goals: options.goalProgressProvider,
+      });
+    }
+    return uccPromise;
+  };
   const pznDecisionPlane = new PznDecisionPlane();
   const experienceComposer = new ExperienceComposerEngine(
     undefined,
@@ -1005,6 +1017,38 @@ export async function startApp(options: Options) {
     if (pathname === "/.well-known/agent.json" && req.method === "GET") {
       res.setHeader("Access-Control-Allow-Origin", "*");
       return json(res, buildA2aAgentCard(origin, integrationService, sphotonCatalog));
+    }
+    if (pathname === "/api/ucc/catalog" && req.method === "GET") {
+      const ucc = await getUccRuntime();
+      return json(res, ucc.catalogView());
+    }
+    if (pathname === "/api/ucc/compositions/compile" && req.method === "POST") {
+      const data = await body(req, z.object({
+        ir: compositionIrSchema,
+        publish: z.boolean().optional(),
+      }), 64 * 1024);
+      const ucc = await getUccRuntime();
+      const result = data.publish ? ucc.publishDraft(data.ir) : ucc.compileDraft(data.ir);
+      return json(res, result, result.ok ? 200 : 422);
+    }
+    if (pathname === "/api/ucc/runs" && req.method === "POST") {
+      const data = await body(req, z.object({
+        ref: z.string().min(1).max(120),
+        inputs: z.record(z.string(), z.unknown()).default({}),
+      }), 32 * 1024);
+      const ucc = await getUccRuntime();
+      const principal = {
+        tenantId: serverTenantId,
+        subjectId: operator ?? (identityAuth.ok ? identityAuth.principal.subject : "ucc-caller"),
+        roles: operator ? ["operator", "ucc-runner"] : ["ucc-runner"],
+        attributes: {},
+      };
+      try {
+        const summary = await ucc.runComposite(data.ref, data.inputs, principal);
+        return json(res, summary, summary.status === "failed" ? 400 : 200);
+      } catch (err) {
+        return json(res, { code: "ucc_run_error", message: err instanceof Error ? err.message : String(err) }, 400);
+      }
     }
     if (pathname === "/admin/sfield-studio" || pathname.startsWith("/admin/sfield-studio/")) {
       requireOperator();

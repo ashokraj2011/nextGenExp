@@ -8,6 +8,7 @@
  */
 import type { JsonObject, Principal } from "../types/common.js";
 import type { PolicyPreset } from "../policy/presets.js";
+import { narrowPolicyPreset } from "../policy/presets.js";
 import type { ExecutionScope, ExecutionScopeOptions } from "../runtime/execution-scope.js";
 import type { ToolResult } from "../types/tool.js";
 import { SFieldError } from "../errors.js";
@@ -69,6 +70,8 @@ export interface GraphParallelNode<TState extends Record<string, unknown>> {
   description?: string;
   /** Node IDs to execute concurrently against the current state snapshot. */
   branches: readonly string[];
+  /** Optional concurrency cap for branch execution (defaults to branches.length). */
+  maxConcurrency?: number;
   /** Optional custom reducer to merge branch partial states (defaults to shallow Object.assign in branch order). */
   merge?: (state: Readonly<TState>, branchPatches: Array<{ nodeId: string; patch: Partial<TState> }>) => Partial<TState>;
 }
@@ -121,6 +124,11 @@ export interface GraphRunRecord<TState extends Record<string, unknown> = Record<
   error?: string;
   parentRunId?: string;
   forkedFromCheckpointId?: string;
+  /** Cumulative run-level ExecutionScope budget & lock settings preserved across resume. */
+  budget?: { maxToolCalls?: number; maxCostMicroUsd?: number };
+  allowedTools?: readonly string[];
+  preset?: PolicyPreset;
+  toolCallsUsed?: number;
   createdAt: string;
   updatedAt: string;
   totalDurationMs: number;
@@ -167,6 +175,20 @@ export function defineGraph<TState extends Record<string, unknown>>(
 
 function cloneState<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+async function runBounded<T, R>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+  const limit = Math.max(1, Math.min(concurrency, items.length || 1));
+  const results = new Array<R>(items.length);
+  let nextIdx = 0;
+  const runners = Array.from({ length: limit }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await worker(items[idx]!);
+    }
+  });
+  await Promise.all(runners);
+  return results;
 }
 
 export class GraphService {
@@ -217,6 +239,8 @@ export class GraphService {
     initialState: TState;
     preset?: PolicyPreset;
     maxSteps?: number;
+    budget?: { maxToolCalls?: number; maxCostMicroUsd?: number };
+    allowedTools?: readonly string[];
   }): Promise<GraphRunRecord<TState>> {
     const graph = typeof input.graph === "string"
       ? this.get<TState>(input.graph)
@@ -229,6 +253,7 @@ export class GraphService {
     }
     const runId = newId("grun");
     const createdAt = nowIso();
+    const runPreset = input.preset ?? "read_only";
     const record: GraphRunRecord<TState> = {
       runId,
       graphId: graph.id,
@@ -239,11 +264,15 @@ export class GraphService {
       currentNodeId: graph.entry,
       state: cloneState(input.initialState),
       checkpoints: [],
+      preset: runPreset,
+      ...(input.budget ? { budget: { ...input.budget } } : {}),
+      ...(input.allowedTools ? { allowedTools: [...input.allowedTools] } : {}),
+      toolCallsUsed: 0,
       createdAt,
       updatedAt: createdAt,
       totalDurationMs: 0,
     };
-    await this.executeLoop(graph, record, input.principal, input.preset ?? "read_only", input.maxSteps ?? graph.maxSteps ?? 50);
+    await this.executeLoop(graph, record, input.principal, runPreset, input.maxSteps ?? graph.maxSteps ?? 50);
     this.saveRun(record as unknown as GraphRunRecord<Record<string, unknown>>);
     return record;
   }
@@ -275,11 +304,13 @@ export class GraphService {
     }
     record.currentNodeId = record.interrupt.nodeId;
     record.interrupt = undefined;
+    // Monotone non-escalation across resume: never widen over the original run preset.
+    const effectiveRunPreset = narrowPolicyPreset(record.preset ?? "read_only", input.preset);
     await this.executeLoop(
       graph,
       record,
       input.principal,
-      input.preset ?? "read_only",
+      effectiveRunPreset,
       input.maxSteps ?? graph.maxSteps ?? 50,
       input.resumeValue,
     );
@@ -324,6 +355,7 @@ export class GraphService {
       ...cloneState(targetCp.stateBefore),
       ...(input.stateOverride ? cloneState(input.stateOverride) : {}),
     };
+    const forkedPreset = narrowPolicyPreset(source.preset ?? "read_only", input.preset);
 
     const forked: GraphRunRecord<TState> = {
       runId: forkedRunId,
@@ -337,12 +369,16 @@ export class GraphService {
       checkpoints: priorCheckpoints,
       parentRunId: source.runId,
       forkedFromCheckpointId: targetCp.checkpointId,
+      preset: forkedPreset,
+      ...(source.budget ? { budget: { ...source.budget } } : {}),
+      ...(source.allowedTools ? { allowedTools: [...source.allowedTools] } : {}),
+      toolCallsUsed: priorCheckpoints.reduce((sum, c) => sum + c.toolCalls.length, 0),
       createdAt,
       updatedAt: createdAt,
       totalDurationMs: priorCheckpoints.reduce((sum, c) => sum + c.durationMs, 0),
     };
 
-    await this.executeLoop(graph, forked, input.principal, input.preset ?? "read_only", input.maxSteps ?? graph.maxSteps ?? 50);
+    await this.executeLoop(graph, forked, input.principal, forkedPreset, input.maxSteps ?? graph.maxSteps ?? 50);
     this.saveRun(forked as unknown as GraphRunRecord<Record<string, unknown>>);
     return forked;
   }
@@ -358,176 +394,208 @@ export class GraphService {
     let stepsExecuted = 0;
     let resumeVal = initialResumeValue;
 
-    while (record.currentNodeId !== GRAPH_END) {
-      if (stepsExecuted >= maxSteps) {
-        record.status = "failed";
-        record.error = `Graph "${graph.id}" exceeded maxSteps (${maxSteps}).`;
-        record.updatedAt = nowIso();
-        return;
-      }
-      const nodeId = record.currentNodeId;
-      const node = graph.nodes[nodeId];
-      if (!node) {
-        record.status = "failed";
-        record.error = `Graph "${graph.id}" transitioned to unknown node "${nodeId}".`;
-        record.updatedAt = nowIso();
-        return;
-      }
+    // Shared run-level ExecutionScope: enforces cumulative maxToolCalls, maxCostMicroUsd,
+    // monotone preset ceiling, and pinned allowedTools across ALL nodes & parallel branches (UCC-010, UCC-012).
+    const priorToolCalls = record.toolCallsUsed ?? 0;
+    const configuredMaxCalls = record.budget?.maxToolCalls;
+    const remainingToolCalls = configuredMaxCalls !== undefined
+      ? Math.max(0, configuredMaxCalls - priorToolCalls)
+      : undefined;
 
-      const stepIndex = record.checkpoints.length;
-      const startedAt = nowIso();
-      const startedMs = Date.now();
-      const stateBefore = cloneState(record.state);
-      const toolCalls: GraphCheckpoint<TState>["toolCalls"] = [];
-      const nodePreset: PolicyPreset = node.kind === "parallel" ? defaultPreset : (node.preset ?? defaultPreset);
+    const sharedScope = await this.host.executions.open({
+      principal,
+      preset: defaultPreset,
+      purpose: `graph:${graph.id}:${record.runId}`,
+      ...(remainingToolCalls !== undefined || record.budget?.maxCostMicroUsd !== undefined
+        ? {
+            budget: {
+              ...(remainingToolCalls !== undefined ? { maxToolCalls: remainingToolCalls } : {}),
+              ...(record.budget?.maxCostMicroUsd !== undefined ? { maxCostMicroUsd: record.budget.maxCostMicroUsd } : {}),
+            },
+          }
+        : {}),
+      ...(record.allowedTools ? { allowedTools: record.allowedTools } : {}),
+    });
 
-      try {
-        let outcome: GraphNodeResult<TState>;
-        if (node.kind === "parallel") {
-          const branchResults = await Promise.all(
-            node.branches.map(async (branchId) => {
+    try {
+      while (record.currentNodeId !== GRAPH_END) {
+        if (stepsExecuted >= maxSteps) {
+          record.status = "failed";
+          record.error = `Graph "${graph.id}" exceeded maxSteps (${maxSteps}).`;
+          record.updatedAt = nowIso();
+          return;
+        }
+        const nodeId = record.currentNodeId;
+        const node = graph.nodes[nodeId];
+        if (!node) {
+          record.status = "failed";
+          record.error = `Graph "${graph.id}" transitioned to unknown node "${nodeId}".`;
+          record.updatedAt = nowIso();
+          return;
+        }
+
+        const stepIndex = record.checkpoints.length;
+        const startedAt = nowIso();
+        const startedMs = Date.now();
+        const stateBefore = cloneState(record.state);
+        const toolCalls: GraphCheckpoint<TState>["toolCalls"] = [];
+        // Monotone non-escalation: node preset can only narrow defaultPreset, never widen it.
+        const nodePreset: PolicyPreset = node.kind === "parallel"
+          ? defaultPreset
+          : narrowPolicyPreset(defaultPreset, node.preset);
+
+        try {
+          let outcome: GraphNodeResult<TState>;
+          if (node.kind === "parallel") {
+            const concurrency = node.maxConcurrency ?? node.branches.length;
+            const branchResults = await runBounded(node.branches, concurrency, async (branchId) => {
               const branchNode = graph.nodes[branchId];
               if (!branchNode || branchNode.kind === "parallel") {
                 throw new SFieldError("INVALID_INPUT", `Parallel branch "${branchId}" must be a function node.`);
               }
-              const branchPreset = branchNode.preset ?? defaultPreset;
+              const branchPreset = narrowPolicyPreset(defaultPreset, branchNode.preset);
               const branchOut = await this.invokeFunctionNode(
                 branchNode,
                 graph.id,
-                record.runId,
+                record,
                 branchId,
                 stepIndex,
                 principal,
                 branchPreset,
                 stateBefore,
                 toolCalls,
+                sharedScope,
                 undefined,
               );
               if (isGraphInterrupt(branchOut)) {
                 throw new SFieldError("INVALID_INPUT", `Parallel branch "${branchId}" cannot interrupt directly.`);
               }
               return { nodeId: branchId, patch: (branchOut ?? {}) as Partial<TState> };
-            }),
-          );
-          outcome = node.merge
-            ? node.merge(stateBefore, branchResults)
-            : Object.assign({}, ...branchResults.map((b) => b.patch)) as Partial<TState>;
-        } else {
-          outcome = await this.invokeFunctionNode(
-            node,
-            graph.id,
-            record.runId,
-            nodeId,
-            stepIndex,
-            principal,
-            nodePreset,
-            stateBefore,
-            toolCalls,
-            resumeVal,
-          );
-          resumeVal = undefined;
-        }
+            });
+            outcome = node.merge
+              ? node.merge(stateBefore, branchResults)
+              : Object.assign({}, ...branchResults.map((b) => b.patch)) as Partial<TState>;
+          } else {
+            outcome = await this.invokeFunctionNode(
+              node,
+              graph.id,
+              record,
+              nodeId,
+              stepIndex,
+              principal,
+              nodePreset,
+              stateBefore,
+              toolCalls,
+              sharedScope,
+              resumeVal,
+            );
+            resumeVal = undefined;
+          }
 
-        const finishedAt = nowIso();
-        const durationMs = Math.max(0, Date.now() - startedMs);
+          const finishedAt = nowIso();
+          const durationMs = Math.max(0, Date.now() - startedMs);
 
-        if (isGraphInterrupt(outcome)) {
-          const checkpointId = newId("gcp");
+          if (isGraphInterrupt(outcome)) {
+            const checkpointId = newId("gcp");
+            record.checkpoints.push({
+              checkpointId,
+              stepIndex,
+              nodeId,
+              preset: nodePreset,
+              status: "interrupted",
+              startedAt,
+              finishedAt,
+              durationMs,
+              stateBefore,
+              stateAfter: cloneState(record.state),
+              toolCalls,
+              interrupt: { reason: outcome.reason, ...(outcome.payload ? { payload: outcome.payload } : {}) },
+            });
+            record.status = "interrupted";
+            record.interrupt = {
+              nodeId,
+              checkpointId,
+              reason: outcome.reason,
+              ...(outcome.payload ? { payload: outcome.payload } : {}),
+            };
+            record.totalDurationMs += durationMs;
+            record.updatedAt = finishedAt;
+            return;
+          }
+
+          if (outcome && typeof outcome === "object") {
+            record.state = { ...record.state, ...cloneState(outcome as Partial<TState>) };
+          }
+          const stateAfter = cloneState(record.state);
           record.checkpoints.push({
-            checkpointId,
+            checkpointId: newId("gcp"),
             stepIndex,
             nodeId,
             preset: nodePreset,
-            status: "interrupted",
+            status: "completed",
+            startedAt,
+            finishedAt,
+            durationMs,
+            stateBefore,
+            stateAfter,
+            toolCalls,
+          });
+          record.totalDurationMs += durationMs;
+          record.updatedAt = finishedAt;
+
+          // Resolve next transition
+          const cond = graph.conditionalEdges?.[nodeId];
+          const nextNode = cond ? cond(stateAfter) : (graph.edges?.[nodeId] ?? GRAPH_END);
+          record.currentNodeId = nextNode;
+          stepsExecuted += 1;
+        } catch (err) {
+          const finishedAt = nowIso();
+          const durationMs = Math.max(0, Date.now() - startedMs);
+          const message = err instanceof Error ? err.message : String(err);
+          record.checkpoints.push({
+            checkpointId: newId("gcp"),
+            stepIndex,
+            nodeId,
+            preset: nodePreset,
+            status: "failed",
             startedAt,
             finishedAt,
             durationMs,
             stateBefore,
             stateAfter: cloneState(record.state),
             toolCalls,
-            interrupt: { reason: outcome.reason, ...(outcome.payload ? { payload: outcome.payload } : {}) },
+            error: message,
           });
-          record.status = "interrupted";
-          record.interrupt = {
-            nodeId,
-            checkpointId,
-            reason: outcome.reason,
-            ...(outcome.payload ? { payload: outcome.payload } : {}),
-          };
+          record.status = "failed";
+          record.error = message;
           record.totalDurationMs += durationMs;
           record.updatedAt = finishedAt;
           return;
         }
-
-        if (outcome && typeof outcome === "object") {
-          record.state = { ...record.state, ...cloneState(outcome as Partial<TState>) };
-        }
-        const stateAfter = cloneState(record.state);
-        record.checkpoints.push({
-          checkpointId: newId("gcp"),
-          stepIndex,
-          nodeId,
-          preset: nodePreset,
-          status: "completed",
-          startedAt,
-          finishedAt,
-          durationMs,
-          stateBefore,
-          stateAfter,
-          toolCalls,
-        });
-        record.totalDurationMs += durationMs;
-        record.updatedAt = finishedAt;
-
-        // Resolve next transition
-        const cond = graph.conditionalEdges?.[nodeId];
-        const nextNode = cond ? cond(stateAfter) : (graph.edges?.[nodeId] ?? GRAPH_END);
-        record.currentNodeId = nextNode;
-        stepsExecuted += 1;
-      } catch (err) {
-        const finishedAt = nowIso();
-        const durationMs = Math.max(0, Date.now() - startedMs);
-        const message = err instanceof Error ? err.message : String(err);
-        record.checkpoints.push({
-          checkpointId: newId("gcp"),
-          stepIndex,
-          nodeId,
-          preset: nodePreset,
-          status: "failed",
-          startedAt,
-          finishedAt,
-          durationMs,
-          stateBefore,
-          stateAfter: cloneState(record.state),
-          toolCalls,
-          error: message,
-        });
-        record.status = "failed";
-        record.error = message;
-        record.totalDurationMs += durationMs;
-        record.updatedAt = finishedAt;
-        return;
       }
-    }
 
-    record.status = "completed";
-    record.updatedAt = nowIso();
+      record.status = "completed";
+      record.updatedAt = nowIso();
+    } finally {
+      await sharedScope.close().catch(() => undefined);
+    }
   }
 
   private async invokeFunctionNode<TState extends Record<string, unknown>>(
     node: GraphFunctionNode<TState>,
     graphId: string,
-    runId: string,
+    record: GraphRunRecord<TState>,
     nodeId: string,
     stepIndex: number,
     principal: Principal,
     preset: PolicyPreset,
     stateSnapshot: TState,
     toolCalls: GraphCheckpoint<TState>["toolCalls"],
+    sharedScope: ExecutionScope,
     resumeValue: unknown,
   ): Promise<GraphNodeResult<TState>> {
     const ctx: GraphNodeContext<TState> = {
-      runId,
+      runId: record.runId,
       graphId,
       nodeId,
       stepIndex,
@@ -535,26 +603,17 @@ export class GraphService {
       preset,
       ...(resumeValue !== undefined ? { resumeValue } : {}),
       callTool: async (toolRef, inputs, presetOverride) => {
-        const effectivePreset = presetOverride ?? preset;
+        const effectivePreset = narrowPolicyPreset(preset, presetOverride);
         const t0 = Date.now();
-        const scope = await this.host.executions.open({
-          principal,
-          preset: effectivePreset,
-          purpose: `graph:${graphId}:${nodeId}`,
-          budget: { maxToolCalls: 4 },
+        const res = await sharedScope.registry.execute(toolRef, inputs, { presetOverride: effectivePreset });
+        record.toolCallsUsed = (record.toolCallsUsed ?? 0) + 1;
+        toolCalls.push({
+          toolRef,
+          status: res.status,
+          ...(res.callId ? { callId: res.callId } : {}),
+          durationMs: Math.max(0, Date.now() - t0),
         });
-        try {
-          const res = await scope.registry.execute(toolRef, inputs);
-          toolCalls.push({
-            toolRef,
-            status: res.status,
-            ...(res.callId ? { callId: res.callId } : {}),
-            durationMs: Math.max(0, Date.now() - t0),
-          });
-          return res;
-        } finally {
-          await scope.close().catch(() => undefined);
-        }
+        return res;
       },
       interrupt: (reason, payload) => graphInterrupt(reason, payload),
       getState: () => stateSnapshot,
