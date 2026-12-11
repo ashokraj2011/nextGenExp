@@ -14,17 +14,20 @@ import {
   type Principal,
 } from "@sfield/core";
 import {
+  ApplicationPackRegistry,
   compileComposition,
   evaluatePublicationGate,
   lowerToSfieldGraph,
   SemanticTypeRegistry,
   UccCatalog,
+  type ApplicationPack,
   type CompiledComposition,
   type CompositionIR,
   type EvidenceRecord,
   type LoweredSfieldGraph,
   type PublicationGateResult,
 } from "../../packages/composition";
+import { registerBuiltInUccPacks } from "./ucc-packs";
 import { fixtureGoalProgressProvider, type GoalProgressProvider } from "../../packages/goal-progress";
 import { fixturePortfolioSnapshotProvider, type PortfolioSnapshotProvider } from "../../packages/portfolio-snapshot";
 
@@ -220,14 +223,70 @@ interface PersistedCompositeRecord {
 export class UccRuntime {
   readonly types = new SemanticTypeRegistry();
   readonly catalog = new UccCatalog();
+  readonly packs = new ApplicationPackRegistry();
   private readonly lowered = new Map<string, LoweredSfieldGraph>();
   private readonly evidenceByRef = new Map<string, EvidenceRecord[]>();
   private readonly compositesPath?: string;
+  private readonly packsPath?: string;
 
   constructor(readonly sf: SField, dataDir?: string) {
     if (dataDir) {
       this.compositesPath = join(dataDir, "ucc-composites.json");
+      this.packsPath = join(dataDir, "ucc-applications.json");
     }
+  }
+
+  private persistPacks(): void {
+    if (!this.packsPath) return;
+    mkdirSync(dirname(this.packsPath), { recursive: true });
+    writeFileSync(this.packsPath, JSON.stringify(this.packs.list().map((p) => p.pack), null, 2), "utf8");
+  }
+
+  restorePersistedPacks(): void {
+    if (!this.packsPath || !existsSync(this.packsPath)) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.packsPath, "utf8")) as ApplicationPack[];
+      if (!Array.isArray(raw)) return;
+      for (const pack of raw) {
+        if (!pack?.id || this.packs.get(pack.id)) continue;
+        this.packs.register(pack, this.catalog);
+      }
+    } catch {
+      // Ignore corrupt persisted pack cache
+    }
+  }
+
+  registerApplicationPack(pack: ApplicationPack) {
+    const res = this.packs.register(pack, this.catalog);
+    if (res.ok) this.persistPacks();
+    return res;
+  }
+
+  applicationsView() {
+    return {
+      applications: this.packs.list(),
+      reuse: this.packs.reuseReport(),
+    };
+  }
+
+  async invokeEntrypoint(
+    packId: string,
+    entrypointId: string,
+    inputs: Record<string, unknown>,
+    principal: Principal,
+  ) {
+    const reg = this.packs.get(packId);
+    if (!reg) throw new Error(`Unknown application pack "${packId}"`);
+    const ep = reg.pack.entrypoints.find((e) => e.id === entrypointId);
+    if (!ep) throw new Error(`Unknown entrypoint "${entrypointId}" on application pack "${packId}"`);
+    const summary = await this.runComposite(ep.capabilityRef, inputs, principal);
+    return {
+      applicationId: reg.pack.id,
+      domain: reg.pack.domain,
+      entrypoint: ep,
+      packLockDigest: reg.lockDigest,
+      run: summary,
+    };
   }
 
   private persistComposites(): void {
@@ -982,8 +1041,12 @@ export async function createUccRuntime(options?: {
     throw new Error(`Failed to compile built-in UCC write vertical slice: ${writeCompiled.diagnostics.map((d) => d.message).join("; ")}`);
   }
 
-  // Restore any user-published composites from disk
+  // Register shared LEGO blocks + 3-domain Software-LEGO POC Application Packs
+  registerBuiltInUccPacks(ucc);
+
+  // Restore any user-published composites & custom domain packs from disk
   ucc.restorePersistedComposites();
+  ucc.restorePersistedPacks();
 
   return ucc;
 }

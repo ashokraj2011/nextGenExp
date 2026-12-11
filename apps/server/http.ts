@@ -11,7 +11,7 @@ import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/
 import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
 import { SevolveEngine } from "../../packages/sevolve";
 import { createUccRuntime, type UccRuntime } from "./ucc-runtime";
-import { compositionIrSchema, evidenceRecordSchema } from "../../packages/composition";
+import { applicationPackSchema, compositionIrSchema, evidenceRecordSchema } from "../../packages/composition";
 import { handleCollaborationAndProtocolRoutes } from "./routes/collaboration";
 import { handleDomainsOpsSalesRoutes } from "./routes/domains-ops-sales";
 import { handleIntegrationsAndPznRoutes } from "./routes/integrations-pzn";
@@ -1022,6 +1022,56 @@ export async function startApp(options: Options) {
     if (pathname === "/api/ucc/catalog" && req.method === "GET") {
       const ucc = await getUccRuntime();
       return json(res, ucc.catalogView());
+    }
+    if (pathname === "/api/ucc/applications" && req.method === "GET") {
+      const ucc = await getUccRuntime();
+      return json(res, ucc.applicationsView());
+    }
+    if (pathname === "/api/ucc/applications" && req.method === "POST") {
+      requireOperator();
+      const data = await body(req, applicationPackSchema, 64 * 1024);
+      const ucc = await getUccRuntime();
+      const result = ucc.registerApplicationPack(data);
+      return json(res, result, result.ok ? 200 : 422);
+    }
+    const uccEntrypointMatch = pathname.match(/^\/api\/ucc\/applications\/([^/]+)\/entrypoints\/([^/]+)$/);
+    if (uccEntrypointMatch && req.method === "POST") {
+      const packId = decodeURIComponent(uccEntrypointMatch[1]!);
+      const entrypointId = decodeURIComponent(uccEntrypointMatch[2]!);
+      const data = await body(req, z.object({
+        inputs: z.record(z.string(), z.unknown()).default({}),
+      }), 32 * 1024);
+      const ucc = await getUccRuntime();
+      const subjectId = operator ?? (identityAuth.ok ? identityAuth.principal.subject : "ucc-caller");
+      const principal = {
+        tenantId: serverTenantId,
+        subjectId,
+        roles: operator ? ["operator", "ucc-runner"] : ["ucc-runner"],
+        attributes: {},
+      };
+      const quota = senergy.checkQuota({
+        userId: subjectId,
+        tenantId: "brokerage",
+        estimatedTokens: 0,
+      });
+      if (!quota.allowed) {
+        return json(res, { code: "senergy_budget_exceeded", message: quota.reason, quota }, 429);
+      }
+      try {
+        const result = await ucc.invokeEntrypoint(packId, entrypointId, data.inputs, principal);
+        senergy.recordUsage({
+          userId: subjectId,
+          tenantId: "brokerage",
+          stage: "workflow",
+          model: "deterministic-ucc",
+          inputTokens: 0,
+          outputTokens: 0,
+          outcome: result.run.status === "failed" ? "denied" : "allowed",
+        });
+        return json(res, result, result.run.status === "failed" ? 400 : 200);
+      } catch (err) {
+        return json(res, { code: "ucc_entrypoint_error", message: err instanceof Error ? err.message : String(err) }, 400);
+      }
     }
     if (pathname === "/api/ucc/compositions/compile" && req.method === "POST") {
       const data = await body(req, z.object({
