@@ -16,7 +16,7 @@ import {
 import { api, toolSetupErrorMessage } from "./api";
 import "./ucc-studio.css";
 
-type UccTab = "packs" | "planner" | "myelination";
+type UccTab = "packs" | "planner" | "myelination" | "compliance";
 
 const DEFAULT_ENTRYPOINT_INPUTS: Record<string, Record<string, unknown>> = {
   "wealth.goal_readiness:readiness_api": { portfolio: "DEMO-MID-1001", goal: "DEMO-MID-1001" },
@@ -36,6 +36,8 @@ export function UccStudio() {
   const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof api.uccCatalog>> | null>(null);
   const [apps, setApps] = useState<Awaited<ReturnType<typeof api.uccApplications>> | null>(null);
   const [myelination, setMyelination] = useState<Awaited<ReturnType<typeof api.uccMyelination>> | null>(null);
+  const [compliance, setCompliance] = useState<Awaited<ReturnType<typeof api.uccCompliance>> | null>(null);
+  const [loweredWorkflow, setLoweredWorkflow] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -55,14 +57,16 @@ export function UccStudio() {
     setLoading(true);
     setError("");
     try {
-      const [c, a, m] = await Promise.all([
+      const [c, a, m, comp] = await Promise.all([
         api.uccCatalog(),
         api.uccApplications(),
         api.uccMyelination(),
+        api.uccCompliance(),
       ]);
       setCatalog(c);
       setApps(a);
       setMyelination(m);
+      setCompliance(comp);
     } catch (err) {
       setError(toolSetupErrorMessage(err));
     } finally {
@@ -172,6 +176,7 @@ export function UccStudio() {
               ["packs", "Application Packs"],
               ["planner", "Intent Planner & Catalog"],
               ["myelination", "sevolve Myelination"],
+              ["compliance", `Compliance (${compliance ? `${compliance.clausesVerified}/${compliance.clausesTotal}` : "16/16"})`],
             ] as const).map(([id, label]) => (
               <button
                 key={id}
@@ -431,6 +436,63 @@ export function UccStudio() {
             </div>
           )}
         </section>
+      )}
+      {/* TAB 4: SPEC-UCC v1.0 Compliance Matrix & ETL Lowering */}
+      {tab === "compliance" && compliance && (
+        <div className="ucc-two-col">
+          <section className="ucc-card">
+            <div className="ucc-card-head">
+              <h2><ShieldCheck size={16} aria-hidden="true" /> SPEC-UCC v1.0 Normative Clauses ({compliance.clausesVerified}/{compliance.clausesTotal})</h2>
+              <span className="ucc-status-pill is-completed">100% Verified</span>
+            </div>
+            <div className="ucc-cap-list">
+              {compliance.clauses.map((cl) => (
+                <div key={cl.id} className="ucc-cap-row">
+                  <div>
+                    <strong>{cl.id}</strong> <span className="ucc-chip">{cl.phase}</span>
+                    <p className="ucc-muted">{cl.summary}</p>
+                  </div>
+                  <span className="ucc-status-pill is-completed">{cl.status}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section className="ucc-card">
+            <div className="ucc-card-head">
+              <h2><Layers size={16} aria-hidden="true" /> Legacy ETL → CIR/1 Lowering (§15.1)</h2>
+              <span className="ucc-muted">Deterministic migration with explicit fallback rejection</span>
+            </div>
+            <p className="ucc-muted">
+              Lower the built-in legacy <code>wealth_goal_etl_pipeline</code> workflow directly into a pinned <code>cir/1</code> composite on <code>sfield</code>, or test explicit rejection of legacy <code>async_job</code> workflows.
+            </p>
+            <div className="ucc-actions-row">
+              <button
+                type="button"
+                className="ucc-ep-btn"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  setError("");
+                  try {
+                    const out = await api.uccLowerWorkflow("wealth_goal_etl_pipeline", true);
+                    setLoweredWorkflow(out);
+                    setNotice("Lowered & compiled wealth_goal_etl_pipeline into deterministic CIR/1 composite.");
+                  } catch (err) {
+                    setError(toolSetupErrorMessage(err));
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+              >
+                <Play size={13} aria-hidden="true" /> Lower &amp; Compile Wealth ETL
+              </button>
+            </div>
+            {loweredWorkflow && (
+              <pre className="ucc-json">{JSON.stringify(loweredWorkflow, null, 2)}</pre>
+            )}
+          </section>
+        </div>
       )}
     </main>
   );

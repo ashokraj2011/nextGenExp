@@ -988,3 +988,313 @@ export function lowerToSfieldGraph(compiled: CompiledComposition): LoweredSfield
     budget: { maxToolCalls: compiled.ir.limits.maxCalls },
   };
 }
+
+// ============================================================================
+// UCC-005: Native Tool Schema vs Semantic Port Conformance Verification
+// ============================================================================
+
+export interface NativeToolSchemaDescriptor {
+  ref: string;
+  effect?: CapabilityEffect;
+  inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
+}
+
+export interface NativeSchemaConformanceResult {
+  ok: boolean;
+  diagnostics: UccDiagnostic[];
+}
+
+function resolveSchemaAtPointer(
+  rootSchema: Record<string, unknown>,
+  pointer?: string,
+): Record<string, unknown> | undefined {
+  if (!pointer || pointer === "" || pointer === "/") return rootSchema;
+  const segments = pointer.replace(/^\//, "").split("/").filter(Boolean);
+  let cur: Record<string, unknown> | undefined = rootSchema;
+  for (const seg of segments) {
+    if (!cur || typeof cur !== "object") return undefined;
+    const props = cur.properties as Record<string, Record<string, unknown>> | undefined;
+    if (!props || !(seg in props)) return undefined;
+    cur = props[seg];
+  }
+  return cur;
+}
+
+function jsonTypesCompatible(producerType: unknown, consumerType: unknown): boolean {
+  if (!producerType || !consumerType) return true;
+  if (producerType === consumerType) return true;
+  if (producerType === "integer" && consumerType === "number") return true;
+  return false;
+}
+
+/**
+ * UCC-005 & UCC-004: Verifies that an operation manifest's semantic ports and
+ * inputMap/outputMap conform structurally to the underlying native sfield tool's
+ * JSON inputSchema/outputSchema and effect level.
+ * Rejects field-name-only assumptions, unmapped required native inputs, primitive
+ * type mismatches, missing native output fields, and write-as-read downcasting.
+ */
+export function validateNativeToolSchemaConformance(
+  manifest: UccManifest,
+  nativeTool: NativeToolSchemaDescriptor,
+  types: SemanticTypeRegistry,
+): NativeSchemaConformanceResult {
+  const diagnostics: UccDiagnostic[] = [];
+  const capRef = `${manifest.id}@${manifest.version}`;
+
+  if (manifest.implementation.kind !== "sfield_tool") {
+    return { ok: true, diagnostics: [] };
+  }
+
+  // 1. UCC-004: Native tool ref & effect must never be silently weakened
+  if (manifest.implementation.ref !== nativeTool.ref) {
+    diagnostics.push({
+      code: "UCC_NATIVE_SCHEMA_MISMATCH",
+      severity: "error",
+      path: `${capRef}.implementation.ref`,
+      message: `Manifest targets sfield tool "${manifest.implementation.ref}" but conformance check received "${nativeTool.ref}".`,
+      refs: [capRef, nativeTool.ref],
+    });
+  }
+
+  if (nativeTool.effect && EFFECT_RANK[manifest.effect] < EFFECT_RANK[nativeTool.effect]) {
+    diagnostics.push({
+      code: "UCC_UNSAFE_EFFECT",
+      severity: "error",
+      path: `${capRef}.effect`,
+      message: `Capability "${capRef}" declares effect "${manifest.effect}" which weakens native tool "${nativeTool.ref}" effect "${nativeTool.effect}" (UCC-004).`,
+      refs: [capRef, nativeTool.ref],
+    });
+  }
+
+  // 2. Native required inputs must all be mapped in inputMap
+  const nativeInProps = (nativeTool.inputSchema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  const nativeInReq = Array.isArray(nativeTool.inputSchema.required)
+    ? (nativeTool.inputSchema.required as string[])
+    : [];
+  for (const reqField of nativeInReq) {
+    if (!(reqField in manifest.implementation.inputMap)) {
+      diagnostics.push({
+        code: "UCC_NATIVE_SCHEMA_MISMATCH",
+        severity: "error",
+        path: `${capRef}.implementation.inputMap.${reqField}`,
+        message: `Required native tool input "${reqField}" on "${nativeTool.ref}" is not bound in capability "${capRef}" inputMap (UCC-005).`,
+        refs: [capRef, nativeTool.ref],
+      });
+    }
+  }
+
+  // 3. Every inputMap entry targeting a port must structurally match the native tool field schema
+  for (const [nativeField, binding] of Object.entries(manifest.implementation.inputMap)) {
+    const targetFieldSchema = nativeInProps[nativeField];
+    if (Object.keys(nativeInProps).length > 0 && !targetFieldSchema) {
+      diagnostics.push({
+        code: "UCC_NATIVE_SCHEMA_MISMATCH",
+        severity: "error",
+        path: `${capRef}.implementation.inputMap.${nativeField}`,
+        message: `inputMap binds unknown native tool field "${nativeField}" not declared in "${nativeTool.ref}" inputSchema (UCC-005).`,
+        refs: [capRef, nativeTool.ref],
+      });
+      continue;
+    }
+
+    if (!isRefBinding(binding)) continue;
+    if (binding.from.startsWith("port.") || binding.from.startsWith("input.")) {
+      const portName = binding.from.startsWith("port.")
+        ? binding.from.slice("port.".length)
+        : binding.from.slice("input.".length);
+      const portSpec = manifest.ports.inputs[portName];
+      if (!portSpec) {
+        diagnostics.push({
+          code: "UCC_NATIVE_SCHEMA_MISMATCH",
+          severity: "error",
+          path: `${capRef}.implementation.inputMap.${nativeField}`,
+          message: `inputMap references undeclared input port "${portName}" on "${capRef}".`,
+          refs: [capRef],
+        });
+        continue;
+      }
+      const semType = types.get(portSpec.typeRef);
+      if (!semType) {
+        diagnostics.push({
+          code: "UCC_UNKNOWN_TYPE",
+          severity: "error",
+          path: `${capRef}.ports.inputs.${portName}`,
+          message: `Unknown semantic type "${portSpec.typeRef}" on input port "${portName}".`,
+          refs: [capRef, portSpec.typeRef],
+        });
+        continue;
+      }
+      const sourceSchema = resolveSchemaAtPointer(semType.jsonSchema, binding.pointer);
+      if (!sourceSchema) {
+        diagnostics.push({
+          code: "UCC_NATIVE_SCHEMA_MISMATCH",
+          severity: "error",
+          path: `${capRef}.implementation.inputMap.${nativeField}`,
+          message: `Pointer "${binding.pointer ?? ""}" does not exist in semantic type "${portSpec.typeRef}" schema.`,
+          refs: [capRef, portSpec.typeRef],
+        });
+        continue;
+      }
+      if (targetFieldSchema && !jsonTypesCompatible(sourceSchema.type, targetFieldSchema.type)) {
+        diagnostics.push({
+          code: "UCC_NATIVE_SCHEMA_MISMATCH",
+          severity: "error",
+          path: `${capRef}.implementation.inputMap.${nativeField}`,
+          message: `Semantic port "${portName}" (${portSpec.typeRef}, JSON type "${String(sourceSchema.type)}") is incompatible with native tool "${nativeTool.ref}" input "${nativeField}" (JSON type "${String(targetFieldSchema.type)}") (UCC-005).`,
+          refs: [capRef, nativeTool.ref, portSpec.typeRef],
+        });
+      }
+    }
+  }
+
+  // 4. Every output port mapped from tool.output must structurally match the native tool outputSchema
+  const nativeOutProps = (nativeTool.outputSchema.properties ?? {}) as Record<string, Record<string, unknown>>;
+  for (const [portName, portSpec] of Object.entries(manifest.ports.outputs)) {
+    const outBinding = manifest.implementation.outputMap[portName];
+    if (!outBinding && portSpec.required !== false) {
+      diagnostics.push({
+        code: "UCC_NATIVE_SCHEMA_MISMATCH",
+        severity: "error",
+        path: `${capRef}.implementation.outputMap.${portName}`,
+        message: `Required semantic output port "${portName}" on "${capRef}" has no outputMap binding from native tool "${nativeTool.ref}" (UCC-005).`,
+        refs: [capRef, nativeTool.ref],
+      });
+      continue;
+    }
+    const semType = types.get(portSpec.typeRef);
+    if (!semType) {
+      diagnostics.push({
+        code: "UCC_UNKNOWN_TYPE",
+        severity: "error",
+        path: `${capRef}.ports.outputs.${portName}`,
+        message: `Unknown semantic type "${portSpec.typeRef}" on output port "${portName}".`,
+        refs: [capRef, portSpec.typeRef],
+      });
+      continue;
+    }
+    if (outBinding && isRefBinding(outBinding) && (outBinding.from === "tool.output" || outBinding.from === "result")) {
+      if (Object.keys(nativeOutProps).length > 0 || nativeTool.outputSchema.type) {
+        const nativeOutSub = resolveSchemaAtPointer(nativeTool.outputSchema, outBinding.pointer);
+        if (!nativeOutSub) {
+          diagnostics.push({
+            code: "UCC_NATIVE_SCHEMA_MISMATCH",
+            severity: "error",
+            path: `${capRef}.implementation.outputMap.${portName}`,
+            message: `outputMap pointer "${outBinding.pointer ?? ""}" for port "${portName}" does not exist in native tool "${nativeTool.ref}" outputSchema (UCC-005).`,
+            refs: [capRef, nativeTool.ref],
+          });
+          continue;
+        }
+        if (!jsonTypesCompatible(nativeOutSub.type, semType.jsonSchema.type)) {
+          diagnostics.push({
+            code: "UCC_NATIVE_SCHEMA_MISMATCH",
+            severity: "error",
+            path: `${capRef}.implementation.outputMap.${portName}`,
+            message: `Native tool "${nativeTool.ref}" output at "${outBinding.pointer || "/"}" (JSON type "${String(nativeOutSub.type)}") does not satisfy semantic output port "${portName}" (${portSpec.typeRef}, JSON type "${String(semType.jsonSchema.type)}") (UCC-005).`,
+            refs: [capRef, nativeTool.ref, portSpec.typeRef],
+          });
+        }
+        // Check required properties on object semantic output ports
+        if (semType.jsonSchema.type === "object" && Array.isArray(semType.jsonSchema.required) && nativeOutSub.properties) {
+          const nativeSubProps = nativeOutSub.properties as Record<string, Record<string, unknown>>;
+          for (const reqProp of semType.jsonSchema.required as string[]) {
+            if (!(reqProp in nativeSubProps)) {
+              diagnostics.push({
+                code: "UCC_NATIVE_SCHEMA_MISMATCH",
+                severity: "error",
+                path: `${capRef}.implementation.outputMap.${portName}.${reqProp}`,
+                message: `Semantic output port "${portName}" (${portSpec.typeRef}) requires field "${reqProp}", which is missing from native tool "${nativeTool.ref}" outputSchema (UCC-005).`,
+                refs: [capRef, nativeTool.ref, portSpec.typeRef],
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { ok: diagnostics.length === 0, diagnostics };
+}
+
+// ============================================================================
+// UCC-008 & UCC-009: Runtime Dependency Revocation & Catalog Tamper Guard
+// ============================================================================
+
+export interface RuntimeIntegrityResult {
+  ok: boolean;
+  diagnostics: UccDiagnostic[];
+}
+
+/**
+ * Verifies before execution or checkpoint resume that:
+ * 1. Every pinned dependency in `compiled.lock.capabilityDigests` is still published (not quarantined/removed).
+ * 2. Neither the dependency manifests nor semantic type descriptors were mutated/tampered since compilation.
+ */
+export function verifyRuntimeIntegrity(
+  compiled: CompiledComposition,
+  catalog: UccCatalog,
+  types: SemanticTypeRegistry,
+): RuntimeIntegrityResult {
+  const diagnostics: UccDiagnostic[] = [];
+
+  for (const [depRef, pinnedDigest] of Object.entries(compiled.lock.capabilityDigests)) {
+    const entry = catalog.get(depRef);
+    if (!entry) {
+      diagnostics.push({
+        code: "UCC_DEPENDENCY_REVOKED",
+        severity: "error",
+        path: `${compiled.ref}.lock.capabilityDigests.${depRef}`,
+        message: `Pinned dependency "${depRef}" is no longer registered in catalog; refusing execution of "${compiled.ref}" (UCC-009).`,
+        refs: [compiled.ref, depRef],
+      });
+      continue;
+    }
+    if (entry.status !== "published") {
+      diagnostics.push({
+        code: "UCC_DEPENDENCY_REVOKED",
+        severity: "error",
+        path: `${compiled.ref}.lock.capabilityDigests.${depRef}`,
+        message: `Pinned dependency "${depRef}" has been revoked/quarantined (status="${entry.status}"); refusing execution of "${compiled.ref}" (UCC-009).`,
+        refs: [compiled.ref, depRef],
+      });
+      continue;
+    }
+    const liveDigest = entry.compiled ? entry.compiled.lock.canonicalDigest : sha256Canonical(entry.manifest);
+    if (entry.digest !== pinnedDigest || liveDigest !== pinnedDigest) {
+      diagnostics.push({
+        code: "UCC_CATALOG_TAMPERED",
+        severity: "error",
+        path: `${compiled.ref}.lock.capabilityDigests.${depRef}`,
+        message: `Pinned dependency "${depRef}" digest mismatch (pinned=${pinnedDigest}, live=${liveDigest}); recompile and re-verify before running (UCC-008).`,
+        refs: [compiled.ref, depRef],
+      });
+    }
+  }
+
+  for (const [typeRef, pinnedTypeDigest] of Object.entries(compiled.lock.typeDigests)) {
+    const liveTypeDigest = types.digest(typeRef);
+    if (!liveTypeDigest) {
+      diagnostics.push({
+        code: "UCC_DEPENDENCY_REVOKED",
+        severity: "error",
+        path: `${compiled.ref}.lock.typeDigests.${typeRef}`,
+        message: `Pinned semantic type "${typeRef}" is missing from registry; refusing execution of "${compiled.ref}".`,
+        refs: [compiled.ref, typeRef],
+      });
+      continue;
+    }
+    if (liveTypeDigest !== pinnedTypeDigest) {
+      diagnostics.push({
+        code: "UCC_CATALOG_TAMPERED",
+        severity: "error",
+        path: `${compiled.ref}.lock.typeDigests.${typeRef}`,
+        message: `Pinned semantic type "${typeRef}" changed since compilation (pinned=${pinnedTypeDigest}, live=${liveTypeDigest}); recompile before running (UCC-008).`,
+        refs: [compiled.ref, typeRef],
+      });
+    }
+  }
+
+  return { ok: diagnostics.length === 0, diagnostics };
+}

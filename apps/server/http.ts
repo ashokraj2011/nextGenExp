@@ -1052,6 +1052,24 @@ export async function startApp(options: Options) {
       const ucc = await getUccRuntime();
       return json(res, ucc.myelinationView());
     }
+    if (pathname === "/api/ucc/compliance" && req.method === "GET") {
+      const ucc = await getUccRuntime();
+      return json(res, ucc.complianceReport());
+    }
+    if (pathname === "/api/ucc/workflows/lower" && req.method === "POST") {
+      const data = await body(req, z.object({
+        workflowId: z.string().min(1),
+        compile: z.boolean().default(true),
+      }), 16 * 1024);
+      const wf = workflowEngine.getDefinition(data.workflowId);
+      if (!wf) return json(res, { error: `Unknown workflow "${data.workflowId}"` }, 404);
+      const ucc = await getUccRuntime();
+      const lowered = ucc.lowerLegacyWorkflow(wf);
+      if (!lowered.ok) return json(res, lowered, 422);
+      if (!data.compile) return json(res, lowered);
+      const compiled = ucc.compileDraft(lowered.ir);
+      return json(res, { ...lowered, compiled }, compiled.ok ? 200 : 422);
+    }
     if (pathname === "/api/ucc/myelination/promote" && req.method === "POST") {
       requireOperator();
       const data = await body(req, z.object({

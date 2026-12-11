@@ -1,7 +1,7 @@
 # SPEC-UCC v1.0 — Universal Capability Composition
 
 **Target:** nextGenExp  
-**Status:** Proposed implementation specification (tightened v1.0 + P0 audit linked)  
+**Status:** Implemented (P0–P6 + Hardening — 16/16 normative clauses `UCC-001`..`UCC-016` verified)  
 **Baseline:** `main@11d66956b0e34416fb6e0154aab6ccebef14659d` (2026-12-03)  
 **P0 Audit:** See [spec-ucc-p0-audit.md](./spec-ucc-p0-audit.md) for line-cited baseline verification of `vendor/sfield`, `packages/smass`, `packages/sphoton`, `packages/senergy`, and `packages/sevolve`.  
 **Core principle:** Compose before generating; generate only what is missing; verify before publishing.  

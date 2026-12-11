@@ -1121,4 +1121,8 @@ export const api = {
     request<import("../../packages/composition").IntentPlanResult>("/api/ucc/plan", { intent, ...opts }),
   uccMyelination: () =>
     request<ReturnType<import("../server/ucc-runtime").UccRuntime["myelinationView"]>>("/api/ucc/myelination"),
+  uccCompliance: () =>
+    request<ReturnType<import("../server/ucc-runtime").UccRuntime["complianceReport"]>>("/api/ucc/compliance"),
+  uccLowerWorkflow: (workflowId: string, compile = true) =>
+    request<Record<string, unknown>>("/api/ucc/workflows/lower", { workflowId, compile }),
 };

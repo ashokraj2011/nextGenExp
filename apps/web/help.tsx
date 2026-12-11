@@ -395,6 +395,21 @@ export function Help() {
         <p className="help-goal-note">Open <strong>Inspector</strong> for the goal, plan and evidence. Open <strong>Logs</strong> for the model, Treatment Selector and tool exchanges. Use <strong>Tool setup → Capability Studio</strong> to check and publish capability versions.</p>
       </section>
       <SfieldHelp selectContract={setContractId} />
+      <section id="ucc-composition" className="help-section" aria-labelledby="ucc-composition-title">
+        <div className="help-section-heading">
+          <div>
+            <h2 id="ucc-composition-title">Universal Capability Composition (SPEC-UCC v1.0)</h2>
+            <p>Assemble multi-domain applications as typed software LEGO on one governed <code>sfield</code> runtime with semantic <code>smass</code> ports, clause-level publication gates, and <strong>0 LLM routing calls</strong>.</p>
+          </div>
+          <a className="help-section-link" href={adminPaths.ucc}>Open UCC Studio <ArrowUpRight size={14} aria-hidden="true" /></a>
+        </div>
+        <ol className="help-goal-flow">
+          <li><strong>Semantic LEGO Catalog (UCC/1)</strong><p>Capabilities declare typed semantic ports (<code>money.usd_cents@1.0.0</code>, <code>finance.portfolio_id@1.0.0</code>) checked against both semantic types and native tool schemas (<code>UCC-005</code> / <code>UCC-006</code>).</p></li>
+          <li><strong>Deterministic Compiler (CIR/1)</strong><p>Compiles DAGs into pinned locks and lowers them directly onto hardened <code>sfield</code> <code>GraphService</code> with monotone preset narrowing, shared budgets, and runtime revocation/tamper checks.</p></li>
+          <li><strong>Application Packs &amp; Governed Writes</strong><p>Wealth, IT Ops, and Procurement run as zero-core-change <code>ucc.application/1</code> packs sharing 5+ cross-domain LEGO blocks, with payload-bound approval interrupts and crash-safe reconciliation.</p></li>
+          <li><strong>Intent Planner, Factory &amp; sevolve Myelination</strong><p>Missing behaviors emit structured <code>CapabilityGapRequest</code> specs for verified SFlow/CI import (<code>UCC-014</code>), while repeated safe pathways earn Hebbian weights and promote through the exact same compiler and evidence gate (<code>UCC-015</code>).</p></li>
+        </ol>
+      </section>
       <section id="walkthroughs" className="help-section" aria-labelledby="walkthroughs-title">
         <div className="help-section-heading">
           <h2 id="walkthroughs-title">Demo walkthroughs</h2>
