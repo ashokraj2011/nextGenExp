@@ -5,6 +5,7 @@ import {
   Database,
   HeartPulse,
   Layers,
+  Network,
   Play,
   RefreshCw,
   RotateCcw,
@@ -20,6 +21,7 @@ import type {
   SevolveTelemetrySnapshot,
 } from "../../packages/sevolve";
 import { api, toolSetupErrorMessage } from "./api";
+import { SevolveMeshPanel } from "./sevolve-mesh-panel";
 import "./sevolve-studio.css";
 
 const PILLAR_ICONS: Record<SevolvePillar, typeof Zap> = {
@@ -30,6 +32,7 @@ const PILLAR_ICONS: Record<SevolvePillar, typeof Zap> = {
 };
 
 export function SevolveStudio() {
+  const [activeView, setActiveView] = useState<"homeostasis" | "mesh">("homeostasis");
   const [state, setState] = useState<SevolveStateView | null>(null);
   const [snapshot, setSnapshot] = useState<SevolveTelemetrySnapshot | null>(null);
   const [loading, setLoading] = useState(true);
@@ -127,34 +130,62 @@ export function SevolveStudio() {
           </p>
         </div>
         <div className="sevolve-actions">
-          <div className="sevolve-mode-group" role="group" aria-label="Autonomy mode">
-            {([
-              ["autonomous_low_risk", "Autonomous (Low-Risk)"],
-              ["propose_only", "Propose Only"],
-              ["off", "Paused"],
-            ] as const).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                className={"sevolve-mode-btn" + (state?.config.mode === mode ? " is-active" : "")}
-                disabled={busy}
-                onClick={() => void setMode(mode)}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="sevolve-mode-group" role="tablist" aria-label="sevolve views">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "homeostasis"}
+              className={"sevolve-mode-btn" + (activeView === "homeostasis" ? " is-active" : "")}
+              onClick={() => setActiveView("homeostasis")}
+            >
+              <HeartPulse size={12} aria-hidden="true" /> Homeostasis Loop
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "mesh"}
+              className={"sevolve-mode-btn" + (activeView === "mesh" ? " is-active" : "")}
+              onClick={() => setActiveView("mesh")}
+            >
+              <Network size={12} aria-hidden="true" /> Neural Capability Mesh
+            </button>
           </div>
-          <button type="button" className="sevolve-primary-btn" disabled={busy} onClick={() => void runCycle()}>
-            <Play size={14} aria-hidden="true" /> Run Evolution Cycle
-          </button>
-          <button type="button" className="secondary-button" disabled={loading || busy} onClick={() => void refresh()}>
-            <RefreshCw size={14} aria-hidden="true" /> Refresh
-          </button>
+          {activeView === "homeostasis" && (
+            <>
+              <div className="sevolve-mode-group" role="group" aria-label="Autonomy mode">
+                {([
+                  ["autonomous_low_risk", "Autonomous (Low-Risk)"],
+                  ["propose_only", "Propose Only"],
+                  ["off", "Paused"],
+                ] as const).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    className={"sevolve-mode-btn" + (state?.config.mode === mode ? " is-active" : "")}
+                    disabled={busy}
+                    onClick={() => void setMode(mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <button type="button" className="sevolve-primary-btn" disabled={busy} onClick={() => void runCycle()}>
+                <Play size={14} aria-hidden="true" /> Run Evolution Cycle
+              </button>
+              <button type="button" className="secondary-button" disabled={loading || busy} onClick={() => void refresh()}>
+                <RefreshCw size={14} aria-hidden="true" /> Refresh
+              </button>
+            </>
+          )}
         </div>
       </header>
 
-      {notice && <p className="sevolve-notice" role="status">{notice}</p>}
-      {error && <p className="sevolve-error" role="alert">{error}</p>}
+      {activeView === "mesh" ? (
+        <SevolveMeshPanel />
+      ) : (
+        <>
+          {notice && <p className="sevolve-notice" role="status">{notice}</p>}
+          {error && <p className="sevolve-error" role="alert">{error}</p>}
 
       {state && (
         <>
@@ -278,6 +309,8 @@ export function SevolveStudio() {
               )}
             </section>
           </div>
+        </>
+      )}
         </>
       )}
     </main>

@@ -9,7 +9,8 @@ import { runSketchToUi, sketchToUiRequestSchema } from "./sketch-to-ui";
 import { createStudioHandler } from "@sfield/studio";
 import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/admin-studio";
 import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
-import { SevolveEngine } from "../../packages/sevolve";
+import { meshOutcomeKindSchema, neuralNodeManifestSchema, SevolveEngine } from "../../packages/sevolve";
+import { SevolveMeshService } from "./sevolve-mesh-bridge";
 import { createUccRuntime, type UccRuntime } from "./ucc-runtime";
 import {
   applicationPackSchema,
@@ -285,6 +286,7 @@ export async function startApp(options: Options) {
   const selfServicePzn = new SelfServicePznStore(options.dataDir);
   const senergy = new SenergyEngine({ storagePath: join(options.dataDir, "senergy.json"), now });
   const sevolve = new SevolveEngine({ storagePath: join(options.dataDir, "sevolve.json"), now });
+  const sevolveMesh = new SevolveMeshService(options.dataDir);
   let uccPromise: Promise<UccRuntime> | null = null;
   const getUccRuntime = () => {
     if (!uccPromise) {
@@ -1081,6 +1083,71 @@ export async function startApp(options: Options) {
       const resPromote = ucc.promoteMyelinationCandidate(data.candidateId, data.evidence, data.hardSecurityObligations);
       return json(res, resPromote, resPromote.ok ? 200 : 422);
     }
+    // =========================================================================
+    // sevolve v2: Governed Neural Capability Mesh (/api/admin/sevolve/mesh/*)
+    // =========================================================================
+    if (pathname === "/api/admin/sevolve/mesh" && req.method === "GET") {
+      return json(res, sevolveMesh.view());
+    }
+    if (pathname === "/api/admin/sevolve/mesh/nodes" && req.method === "POST") {
+      requireOperator();
+      const manifest = await body(req, neuralNodeManifestSchema, 32 * 1024);
+      return json(res, sevolveMesh.registerNode(manifest));
+    }
+    if (pathname === "/api/admin/sevolve/mesh/signal" && req.method === "POST") {
+      requireOperator();
+      const data = await body(req, z.object({
+        emittedByNodeId: z.string().min(1).optional(),
+        signalUri: z.string().min(1).optional(),
+        mid: z.string().min(1).optional(),
+        userId: z.string().min(1).optional(),
+        tenantId: z.string().min(1).optional(),
+        allowedTools: z.array(z.string()).optional(),
+        userRbacTools: z.array(z.string()).optional(),
+        decisionAllowedTools: z.array(z.string()).optional(),
+        includeValidGrant: z.boolean().optional(),
+        grantExpired: z.boolean().optional(),
+        remainingTokens: z.number().nonnegative().optional(),
+        remainingLatencyMs: z.number().nonnegative().optional(),
+        remainingUsd: z.number().nonnegative().optional(),
+        maxHops: z.number().int().min(1).max(16).optional(),
+        outcome: meshOutcomeKindSchema.optional(),
+        claimCheckPassed: z.boolean().optional(),
+        repeatCount: z.number().int().min(1).max(25).optional(),
+        shadowGoldenScorePct: z.number().min(0).max(100).optional(),
+        payload: z.record(z.string(), z.unknown()).optional(),
+        directFeedbackEdge: z.object({
+          sourceNodeId: z.string().min(1),
+          targetNodeId: z.string().min(1),
+          signalUri: z.string().min(1),
+        }).optional(),
+      }), 32 * 1024);
+      return json(res, sevolveMesh.injectSignal(data));
+    }
+    const meshMyelinateMatch = pathname.match(/^\/api\/admin\/sevolve\/mesh\/myelinate\/([^/]+)$/);
+    if (meshMyelinateMatch && req.method === "POST") {
+      requireOperator();
+      const pathwayId = decodeURIComponent(meshMyelinateMatch[1]!);
+      const data = await body(req, z.object({
+        action: z.enum(["approve", "reject", "demyelinate"]),
+        reason: z.string().max(300).optional(),
+      }), 16 * 1024);
+      const out = sevolveMesh.decidePathway(pathwayId, data.action, data.reason);
+      return json(res, out, out.ok ? 200 : 422);
+    }
+    if (pathname === "/api/admin/sevolve/mesh/drift" && req.method === "POST") {
+      requireOperator();
+      const data = await body(req, z.object({
+        nodeId: z.string().min(1),
+        driftedFields: z.array(z.string().min(1)).min(1),
+      }), 16 * 1024);
+      return json(res, sevolveMesh.triggerSchemaDrift(data.nodeId, data.driftedFields));
+    }
+    if (pathname === "/api/admin/sevolve/mesh/reset" && req.method === "POST") {
+      requireOperator();
+      return json(res, sevolveMesh.resetDemo());
+    }
+
     if (pathname === "/api/ucc/applications" && req.method === "GET") {
       const ucc = await getUccRuntime();
       return json(res, ucc.applicationsView());

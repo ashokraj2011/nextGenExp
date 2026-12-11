@@ -407,3 +407,262 @@
   font-size: 0.74rem;
   color: var(--muted);
 }
+
+
+/* =========================================================================
+   sevolve v2: Neural Capability Mesh Panel
+   ========================================================================= */
+.mesh-panel {
+  display: grid;
+  gap: 16px;
+}
+
+.sevolve-card {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.mesh-sim-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mesh-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+
+.mesh-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+
+.mesh-legend-item.is-active {
+  color: var(--teal-dark, #1e6f1d);
+  border-color: var(--teal-border, rgba(30, 111, 29, 0.35));
+}
+
+.mesh-legend-item.is-strong {
+  background: var(--teal-pale, #eff7ed);
+  color: var(--teal-dark, #1e6f1d);
+  border-color: var(--teal, #368727);
+}
+
+.mesh-legend-item.is-myelinated {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.55);
+}
+
+[data-theme="dark"] .mesh-legend-item.is-myelinated {
+  color: #6ee7b7;
+}
+
+.mesh-legend-item.is-pruned {
+  color: #b91c1c;
+  border-color: rgba(220, 38, 38, 0.3);
+}
+
+[data-theme="dark"] .mesh-legend-item.is-pruned {
+  color: #fca5a5;
+}
+
+.mesh-svg-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 8px;
+}
+
+.mesh-svg {
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  display: block;
+}
+
+.mesh-edge {
+  color: var(--muted);
+}
+
+.mesh-edge-line {
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+.mesh-edge.is-nascent .mesh-edge-line {
+  stroke-dasharray: 5 4;
+  opacity: 0.72;
+}
+
+.mesh-edge.is-active {
+  color: var(--teal, #368727);
+}
+
+.mesh-edge.is-active .mesh-edge-line {
+  stroke-width: 2.4;
+}
+
+.mesh-edge.is-strong {
+  color: #16a34a;
+}
+
+.mesh-edge.is-strong .mesh-edge-line {
+  stroke-width: 3.2;
+}
+
+.mesh-edge.is-myelinated {
+  color: #10b981;
+}
+
+.mesh-edge.is-myelinated .mesh-edge-halo {
+  stroke: rgba(16, 185, 129, 0.28);
+  stroke-width: 9;
+}
+
+.mesh-edge.is-myelinated .mesh-edge-line {
+  stroke-width: 3.4;
+}
+
+.mesh-edge.is-pruned,
+.mesh-edge.is-quarantined {
+  color: #dc2626;
+  opacity: 0.55;
+}
+
+.mesh-edge.is-pruned .mesh-edge-line,
+.mesh-edge.is-quarantined .mesh-edge-line {
+  stroke-dasharray: 3 4;
+  stroke-width: 1.4;
+}
+
+.mesh-edge-label {
+  font-size: 10px;
+  font-weight: 750;
+  fill: var(--ink);
+}
+
+.mesh-edge-pill-bg {
+  fill: var(--white);
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.mesh-edge-pill.is-myelinated .mesh-edge-pill-bg {
+  fill: var(--teal-pale, #eff7ed);
+  stroke: #10b981;
+}
+
+.mesh-edge-pill.is-pruned .mesh-edge-pill-bg,
+.mesh-edge-pill.is-quarantined .mesh-edge-pill-bg {
+  stroke: rgba(220, 38, 38, 0.55);
+}
+
+.mesh-node-box {
+  fill: var(--white);
+  stroke: var(--line);
+  stroke-width: 1.5;
+}
+
+.mesh-node.is-myelinated_macro .mesh-node-box {
+  fill: var(--teal-pale, #eff7ed);
+  stroke: #10b981;
+  stroke-width: 2.2;
+}
+
+.mesh-node.is-status-quarantined .mesh-node-box {
+  stroke: #dc2626;
+  stroke-dasharray: 4 3;
+}
+
+.mesh-node.is-status-deprecated .mesh-node-box {
+  opacity: 0.55;
+  stroke-dasharray: 3 3;
+}
+
+.mesh-node-title {
+  font-size: 12px;
+  font-weight: 750;
+  fill: var(--ink);
+}
+
+.mesh-node-meta {
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: var(--teal-dark, #1e6f1d);
+}
+
+.mesh-node-sig {
+  font-size: 9.5px;
+  fill: var(--muted);
+}
+
+.mesh-form {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.mesh-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 0.76rem;
+  font-weight: 650;
+  color: var(--soft-ink);
+  min-width: 0;
+}
+
+.mesh-form input {
+  width: 100%;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+
+.mesh-trace-box {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.mesh-trace-box h3 {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink);
+}
+
+.mesh-blocked-list {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 0.76rem;
+  color: #b91c1c;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+[data-theme="dark"] .mesh-blocked-list {
+  color: #fca5a5;
+}

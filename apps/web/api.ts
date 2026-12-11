@@ -1125,4 +1125,31 @@ export const api = {
     request<ReturnType<import("../server/ucc-runtime").UccRuntime["complianceReport"]>>("/api/ucc/compliance"),
   uccLowerWorkflow: (workflowId: string, compile = true) =>
     request<Record<string, unknown>>("/api/ucc/workflows/lower", { workflowId, compile }),
+  sevolveMesh: () =>
+    request<ReturnType<import("../server/sevolve-mesh-bridge").SevolveMeshService["view"]>>("/api/admin/sevolve/mesh"),
+  sevolveMeshRegisterNode: (manifest: import("../../packages/sevolve").NeuralNodeManifestInput) =>
+    request<ReturnType<import("../server/sevolve-mesh-bridge").SevolveMeshService["registerNode"]>>(
+      "/api/admin/sevolve/mesh/nodes",
+      manifest,
+    ),
+  sevolveMeshInjectSignal: (input: import("../server/sevolve-mesh-bridge").InjectMeshSignalInput) =>
+    request<ReturnType<import("../server/sevolve-mesh-bridge").SevolveMeshService["injectSignal"]>>(
+      "/api/admin/sevolve/mesh/signal",
+      input,
+    ),
+  sevolveMeshDecidePathway: (pathwayId: string, action: "approve" | "reject" | "demyelinate", reason?: string) =>
+    request<ReturnType<import("../server/sevolve-mesh-bridge").SevolveMeshService["decidePathway"]>>(
+      `/api/admin/sevolve/mesh/myelinate/${encodeURIComponent(pathwayId)}`,
+      { action, reason },
+    ),
+  sevolveMeshTriggerDrift: (nodeId: string, driftedFields: string[]) =>
+    request<ReturnType<import("../server/sevolve-mesh-bridge").SevolveMeshService["triggerSchemaDrift"]>>(
+      "/api/admin/sevolve/mesh/drift",
+      { nodeId, driftedFields },
+    ),
+  sevolveMeshReset: () =>
+    request<ReturnType<import("../server/sevolve-mesh-bridge").SevolveMeshService["view"]>>(
+      "/api/admin/sevolve/mesh/reset",
+      {},
+    ),
 };
