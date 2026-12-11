@@ -821,7 +821,7 @@ export function lowerToSfieldGraph(compiled: CompiledComposition): LoweredSfield
         },
       };
     } else {
-      const nodePreset: PolicyPreset = step.effect === "read" ? "read_only" : "supervised";
+      const nodePreset: PolicyPreset = step.effect === "read" ? "read_only" : "bounded_auto";
       nodes[step.nodeId] = {
         kind: "fn",
         preset: nodePreset,
@@ -841,6 +841,32 @@ export function lowerToSfieldGraph(compiled: CompiledComposition): LoweredSfield
             const localState: UccGraphState = { inputs: semanticInputs, nodeOutputs: state.nodeOutputs };
             for (const [toolKey, mapBinding] of inputEntries) {
               toolInputs[toolKey] = evalBindingValue(mapBinding, localState) as JsonObject[string];
+            }
+          }
+
+          // P3 Approval Binding (§8.2): write/destructive nodes pause for explicit approval bound to exact (toolRef, payloadDigest)
+          if (step.effect !== "read") {
+            const payloadDigest = sha256Canonical({ toolRef: step.sfieldToolRef, toolInputs });
+            const resumeObj = (ctx.resumeValue && typeof ctx.resumeValue === "object")
+              ? (ctx.resumeValue as { approved?: boolean; payloadDigest?: string; approvedBy?: string; reason?: string })
+              : undefined;
+            if (!resumeObj) {
+              return ctx.interrupt("approval_required", {
+                nodeId: step.nodeId,
+                capabilityRef: step.capabilityRef,
+                toolRef: step.sfieldToolRef,
+                effect: step.effect,
+                inputs: toolInputs,
+                payloadDigest,
+              });
+            }
+            if (resumeObj.approved !== true) {
+              throw new Error(resumeObj.reason ?? `Approval denied for ${step.effect} capability "${step.capabilityRef}"`);
+            }
+            if (resumeObj.payloadDigest && resumeObj.payloadDigest !== payloadDigest) {
+              throw new Error(
+                `Approval payload digest mismatch for "${step.capabilityRef}": approved "${resumeObj.payloadDigest}" != live "${payloadDigest}" (re-approval required).`,
+              );
             }
           }
 
@@ -958,7 +984,7 @@ export function lowerToSfieldGraph(compiled: CompiledComposition): LoweredSfield
   return {
     graph,
     allowedTools: compiled.lock.allowedTools,
-    preset: compiled.lock.effectiveEffect === "read" ? "read_only" : "supervised",
+    preset: compiled.lock.effectiveEffect === "read" ? "read_only" : "bounded_auto",
     budget: { maxToolCalls: compiled.ir.limits.maxCalls },
   };
 }

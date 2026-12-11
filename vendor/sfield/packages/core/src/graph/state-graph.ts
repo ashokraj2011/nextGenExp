@@ -94,19 +94,51 @@ export interface GraphDefinition<TState extends Record<string, unknown> = Record
   maxSteps?: number;
 }
 
+export type GraphRunStatus =
+  | "completed"
+  | "interrupted"
+  | "waiting_input"
+  | "waiting_approval"
+  | "failed"
+  | "reconciliation_required";
+
+export interface GraphRunStore {
+  loadAll(): GraphRunRecord[];
+  save(record: GraphRunRecord): void;
+}
+
+class GraphReconciliationHalt extends Error {
+  constructor(
+    readonly toolRef: string,
+    readonly callId: string | undefined,
+    message: string,
+  ) {
+    super(message);
+    this.name = "GraphReconciliationHalt";
+  }
+}
+
 export interface GraphCheckpoint<TState extends Record<string, unknown> = Record<string, unknown>> {
   checkpointId: string;
   stepIndex: number;
   nodeId: string;
   preset: PolicyPreset;
-  status: "completed" | "interrupted" | "failed";
+  status: "completed" | "interrupted" | "waiting_input" | "waiting_approval" | "failed" | "reconciliation_required";
   startedAt: string;
   finishedAt: string;
   durationMs: number;
   stateBefore: TState;
   stateAfter: TState;
-  toolCalls: Array<{ toolRef: string; status: string; callId?: string; durationMs: number }>;
+  toolCalls: Array<{
+    toolRef: string;
+    status: string;
+    effect?: "read" | "write" | "destructive";
+    effectOutcome?: "not_started" | "none" | "confirmed" | "unknown";
+    callId?: string;
+    durationMs: number;
+  }>;
   interrupt?: { reason: string; payload?: Record<string, unknown> };
+  reconciliation?: { toolRef: string; callId?: string; reason: string };
   error?: string;
 }
 
@@ -116,11 +148,12 @@ export interface GraphRunRecord<TState extends Record<string, unknown> = Record<
   graphVersion: string;
   tenantId: string;
   subjectId: string;
-  status: "completed" | "interrupted" | "failed";
+  status: GraphRunStatus;
   currentNodeId: string | GraphEnd;
   state: TState;
   checkpoints: GraphCheckpoint<TState>[];
   interrupt?: { nodeId: string; checkpointId: string; reason: string; payload?: Record<string, unknown> };
+  reconciliation?: { nodeId: string; checkpointId: string; toolRef: string; callId?: string; reason: string };
   error?: string;
   parentRunId?: string;
   forkedFromCheckpointId?: string;
@@ -195,9 +228,20 @@ export class GraphService {
   private readonly definitions = new Map<string, GraphDefinition<Record<string, unknown>>>();
   private readonly runs = new Map<string, GraphRunRecord<Record<string, unknown>>>();
   private readonly maxRuns: number;
+  private store?: GraphRunStore;
 
-  constructor(private readonly host: GraphExecutionHost, maxRuns = 200) {
+  constructor(private readonly host: GraphExecutionHost, maxRuns = 200, store?: GraphRunStore) {
     this.maxRuns = maxRuns;
+    if (store) this.setStore(store);
+  }
+
+  /** Attach a durable run store (G1) and hydrate persisted graph runs across restarts. */
+  setStore(store: GraphRunStore): this {
+    this.store = store;
+    for (const r of store.loadAll()) {
+      this.runs.set(r.runId, r);
+    }
+    return this;
   }
 
   register<TState extends Record<string, unknown>>(graph: GraphDefinition<TState>): this {
@@ -292,8 +336,9 @@ export class GraphService {
     if (record.tenantId !== input.principal.tenantId) {
       throw new SFieldError("AUTHORIZATION_DENIED", "Access denied to graph run belonging to another tenant.");
     }
-    if (record.status !== "interrupted" || !record.interrupt) {
-      throw new SFieldError("INVALID_INPUT", `Graph run "${input.runId}" is not interrupted (status=${record.status}).`);
+    const resumable = record.status === "interrupted" || record.status === "waiting_input" || record.status === "waiting_approval";
+    if (!resumable || !record.interrupt) {
+      throw new SFieldError("INVALID_INPUT", `Graph run "${input.runId}" is not resumable (status=${record.status}).`);
     }
     const graph = this.get<TState>(record.graphId);
     if (!graph) {
@@ -330,6 +375,7 @@ export class GraphService {
     stateOverride?: Partial<TState>;
     preset?: PolicyPreset;
     maxSteps?: number;
+    dryRun?: boolean;
   }): Promise<GraphRunRecord<TState>> {
     const source = this.getRun<TState>(input.runId);
     if (!source) {
@@ -341,6 +387,17 @@ export class GraphService {
     const cpIndex = source.checkpoints.findIndex((c) => c.checkpointId === input.checkpointId);
     if (cpIndex < 0) {
       throw new SFieldError("INVALID_INPUT", `Unknown checkpoint "${input.checkpointId}" in run "${input.runId}".`);
+    }
+    // G6 / UCC-011: Reject unsafe replay/fork across checkpoints that executed write or destructive effects
+    const discardedCheckpoints = source.checkpoints.slice(cpIndex);
+    const hasMutatingReplay = discardedCheckpoints.some((cp) =>
+      cp.toolCalls.some((tc) => tc.effect === "write" || tc.effect === "destructive"),
+    );
+    if (hasMutatingReplay && !input.dryRun) {
+      throw new SFieldError(
+        "STATE_UNAVAILABLE",
+        `Cannot fork/replay run "${input.runId}" from checkpoint "${input.checkpointId}": subsequent checkpoints executed write or destructive effects. Pass dryRun=true with read-only/mock adapters instead.`,
+      );
     }
     const targetCp = source.checkpoints[cpIndex]!;
     const graph = this.get<TState>(source.graphId);
@@ -497,12 +554,17 @@ export class GraphService {
 
           if (isGraphInterrupt(outcome)) {
             const checkpointId = newId("gcp");
+            const interruptStatus: GraphRunStatus = outcome.reason === "approval_required"
+              ? "waiting_approval"
+              : outcome.reason === "input_required"
+                ? "waiting_input"
+                : "interrupted";
             record.checkpoints.push({
               checkpointId,
               stepIndex,
               nodeId,
               preset: nodePreset,
-              status: "interrupted",
+              status: interruptStatus,
               startedAt,
               finishedAt,
               durationMs,
@@ -511,7 +573,7 @@ export class GraphService {
               toolCalls,
               interrupt: { reason: outcome.reason, ...(outcome.payload ? { payload: outcome.payload } : {}) },
             });
-            record.status = "interrupted";
+            record.status = interruptStatus;
             record.interrupt = {
               nodeId,
               checkpointId,
@@ -551,6 +613,68 @@ export class GraphService {
         } catch (err) {
           const finishedAt = nowIso();
           const durationMs = Math.max(0, Date.now() - startedMs);
+          if (err instanceof GraphReconciliationHalt) {
+            const checkpointId = newId("gcp");
+            record.checkpoints.push({
+              checkpointId,
+              stepIndex,
+              nodeId,
+              preset: nodePreset,
+              status: "reconciliation_required",
+              startedAt,
+              finishedAt,
+              durationMs,
+              stateBefore,
+              stateAfter: cloneState(record.state),
+              toolCalls,
+              reconciliation: {
+                toolRef: err.toolRef,
+                ...(err.callId ? { callId: err.callId } : {}),
+                reason: err.message,
+              },
+              error: err.message,
+            });
+            record.status = "reconciliation_required";
+            record.reconciliation = {
+              nodeId,
+              checkpointId,
+              toolRef: err.toolRef,
+              ...(err.callId ? { callId: err.callId } : {}),
+              reason: err.message,
+            };
+            record.error = err.message;
+            record.totalDurationMs += durationMs;
+            record.updatedAt = finishedAt;
+            return;
+          }
+          if (err instanceof SFieldError && err.code === "APPROVAL_REQUIRED") {
+            const checkpointId = newId("gcp");
+            const payload = (err.details ?? {}) as Record<string, unknown>;
+            record.checkpoints.push({
+              checkpointId,
+              stepIndex,
+              nodeId,
+              preset: nodePreset,
+              status: "waiting_approval",
+              startedAt,
+              finishedAt,
+              durationMs,
+              stateBefore,
+              stateAfter: cloneState(record.state),
+              toolCalls,
+              interrupt: { reason: "approval_required", payload },
+            });
+            record.status = "waiting_approval";
+            record.interrupt = {
+              nodeId,
+              checkpointId,
+              reason: "approval_required",
+              payload,
+            };
+            record.totalDurationMs += durationMs;
+            record.updatedAt = finishedAt;
+            return;
+          }
           const message = err instanceof Error ? err.message : String(err);
           record.checkpoints.push({
             checkpointId: newId("gcp"),
@@ -604,15 +728,31 @@ export class GraphService {
       ...(resumeValue !== undefined ? { resumeValue } : {}),
       callTool: async (toolRef, inputs, presetOverride) => {
         const effectivePreset = narrowPolicyPreset(preset, presetOverride);
+        let declaredEffect: "read" | "write" | "destructive" | undefined;
+        try {
+          declaredEffect = sharedScope.registry.describe(toolRef).policy.effect;
+        } catch {
+          declaredEffect = undefined;
+        }
         const t0 = Date.now();
         const res = await sharedScope.registry.execute(toolRef, inputs, { presetOverride: effectivePreset });
         record.toolCallsUsed = (record.toolCallsUsed ?? 0) + 1;
         toolCalls.push({
           toolRef,
           status: res.status,
+          ...(declaredEffect ? { effect: declaredEffect } : {}),
+          effectOutcome: res.effect,
           ...(res.callId ? { callId: res.callId } : {}),
           durationMs: Math.max(0, Date.now() - t0),
         });
+        // G7 / UCC-011: Never silently continue or blindly retry when a side effect's outcome is unknown!
+        if (res.status === "outcome_unknown" || res.effect === "unknown") {
+          throw new GraphReconciliationHalt(
+            toolRef,
+            res.callId,
+            res.error?.message ?? `Tool "${toolRef}" returned outcome_unknown — halting for reconciliation (UCC-011).`,
+          );
+        }
         return res;
       },
       interrupt: (reason, payload) => graphInterrupt(reason, payload),
@@ -623,6 +763,7 @@ export class GraphService {
 
   private saveRun(record: GraphRunRecord<Record<string, unknown>>): void {
     this.runs.set(record.runId, record);
+    this.store?.save(cloneState(record));
     if (this.runs.size > this.maxRuns) {
       const oldest = this.runs.keys().next().value;
       if (oldest) this.runs.delete(oldest);

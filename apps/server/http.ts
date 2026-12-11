@@ -11,7 +11,7 @@ import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/
 import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
 import { SevolveEngine } from "../../packages/sevolve";
 import { createUccRuntime, type UccRuntime } from "./ucc-runtime";
-import { compositionIrSchema } from "../../packages/composition";
+import { compositionIrSchema, evidenceRecordSchema } from "../../packages/composition";
 import { handleCollaborationAndProtocolRoutes } from "./routes/collaboration";
 import { handleDomainsOpsSalesRoutes } from "./routes/domains-ops-sales";
 import { handleIntegrationsAndPznRoutes } from "./routes/integrations-pzn";
@@ -284,6 +284,7 @@ export async function startApp(options: Options) {
   const getUccRuntime = () => {
     if (!uccPromise) {
       uccPromise = createUccRuntime({
+        dataDir: options.dataDir,
         portfolios: options.portfolioSnapshots,
         goals: options.goalProgressProvider,
       });
@@ -1031,24 +1032,94 @@ export async function startApp(options: Options) {
       const result = data.publish ? ucc.publishDraft(data.ir) : ucc.compileDraft(data.ir);
       return json(res, result, result.ok ? 200 : 422);
     }
+    if (pathname === "/api/ucc/candidates/verify" && req.method === "POST") {
+      const data = await body(req, z.object({
+        ir: compositionIrSchema,
+        evidence: z.array(evidenceRecordSchema).default([]),
+        hardSecurityObligations: z.array(z.string()).default([]),
+      }), 64 * 1024);
+      const ucc = await getUccRuntime();
+      const resVerify = ucc.verifyCandidate(data.ir, data.evidence, data.hardSecurityObligations);
+      return json(res, resVerify, resVerify.ok ? 200 : 422);
+    }
+    if (pathname === "/api/ucc/candidates/publish" && req.method === "POST") {
+      requireOperator();
+      const data = await body(req, z.object({
+        ir: compositionIrSchema,
+        evidence: z.array(evidenceRecordSchema).default([]),
+        hardSecurityObligations: z.array(z.string()).default([]),
+      }), 64 * 1024);
+      const ucc = await getUccRuntime();
+      const resPub = ucc.publishVerified(data.ir, data.evidence, data.hardSecurityObligations);
+      return json(res, resPub, resPub.ok ? 200 : 422);
+    }
     if (pathname === "/api/ucc/runs" && req.method === "POST") {
       const data = await body(req, z.object({
         ref: z.string().min(1).max(120),
         inputs: z.record(z.string(), z.unknown()).default({}),
       }), 32 * 1024);
       const ucc = await getUccRuntime();
+      const subjectId = operator ?? (identityAuth.ok ? identityAuth.principal.subject : "ucc-caller");
       const principal = {
         tenantId: serverTenantId,
-        subjectId: operator ?? (identityAuth.ok ? identityAuth.principal.subject : "ucc-caller"),
+        subjectId,
         roles: operator ? ["operator", "ucc-runner"] : ["ucc-runner"],
         attributes: {},
       };
+      const quota = senergy.checkQuota({
+        userId: subjectId,
+        tenantId: "brokerage",
+        estimatedTokens: 0,
+      });
+      if (!quota.allowed) {
+        return json(res, { code: "senergy_budget_exceeded", message: quota.reason, quota }, 429);
+      }
       try {
         const summary = await ucc.runComposite(data.ref, data.inputs, principal);
+        senergy.recordUsage({
+          userId: subjectId,
+          tenantId: "brokerage",
+          stage: "workflow",
+          model: "deterministic-ucc",
+          inputTokens: 0,
+          outputTokens: 0,
+          outcome: summary.status === "failed" ? "denied" : "allowed",
+        });
         return json(res, summary, summary.status === "failed" ? 400 : 200);
       } catch (err) {
         return json(res, { code: "ucc_run_error", message: err instanceof Error ? err.message : String(err) }, 400);
       }
+    }
+    const uccRunResumeMatch = pathname.match(/^\/api\/ucc\/runs\/([^/]+)\/resume$/);
+    if (uccRunResumeMatch && req.method === "POST") {
+      const actor = requireOperator();
+      const runId = decodeURIComponent(uccRunResumeMatch[1]!);
+      const data = await body(req, z.object({
+        approved: z.boolean(),
+        payloadDigest: z.string().optional(),
+        reason: z.string().max(240).optional(),
+      }), 16 * 1024);
+      const ucc = await getUccRuntime();
+      const principal = {
+        tenantId: serverTenantId,
+        subjectId: actor,
+        roles: ["operator", "ucc-runner"],
+        attributes: {},
+      };
+      try {
+        const summary = await ucc.resumeRun(runId, { ...data, approvedBy: actor }, principal);
+        return json(res, summary, summary.status === "failed" ? 400 : 200);
+      } catch (err) {
+        return json(res, { code: "ucc_resume_error", message: err instanceof Error ? err.message : String(err) }, 400);
+      }
+    }
+    const uccRunGetMatch = pathname.match(/^\/api\/ucc\/runs\/([^/]+)$/);
+    if (uccRunGetMatch && req.method === "GET") {
+      const runId = decodeURIComponent(uccRunGetMatch[1]!);
+      const ucc = await getUccRuntime();
+      const summary = ucc.getRun(runId);
+      if (!summary) return json(res, { code: "not_found", message: `Unknown UCC run "${runId}".` }, 404);
+      return json(res, summary);
     }
     if (pathname === "/admin/sfield-studio" || pathname.startsWith("/admin/sfield-studio/")) {
       requireOperator();

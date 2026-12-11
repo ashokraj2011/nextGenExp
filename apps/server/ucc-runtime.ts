@@ -1,3 +1,5 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import {
   digestJson,
   EphemeralPersistence,
@@ -5,17 +7,23 @@ import {
   InMemoryMemoryRepository,
   SField,
   type ConfigDocument,
+  type GraphRunRecord,
+  type GraphRunStatus,
+  type GraphRunStore,
   type JsonObject,
   type Principal,
 } from "@sfield/core";
 import {
   compileComposition,
+  evaluatePublicationGate,
   lowerToSfieldGraph,
   SemanticTypeRegistry,
   UccCatalog,
   type CompiledComposition,
   type CompositionIR,
+  type EvidenceRecord,
   type LoweredSfieldGraph,
+  type PublicationGateResult,
 } from "../../packages/composition";
 import { fixtureGoalProgressProvider, type GoalProgressProvider } from "../../packages/goal-progress";
 import { fixturePortfolioSnapshotProvider, type PortfolioSnapshotProvider } from "../../packages/portfolio-snapshot";
@@ -80,6 +88,63 @@ export const GOAL_READINESS_COMPOSITE_IR: CompositionIR = {
   },
 };
 
+export const GOAL_BOOST_WRITE_COMPOSITE_IR: CompositionIR = {
+  schemaVersion: "cir/1",
+  id: "finance.goal_boost_plan",
+  version: "1.0.0",
+  title: "Governed Goal Boost Plan (Approval-Gated Write)",
+  description: "Reads portfolio + goal readiness, then pauses for payload-bound approval before applying a monthly contribution boost.",
+  owner: "wealth-platform",
+  declaredEffect: "write",
+  inputs: {
+    portfolio: { typeRef: "finance.portfolio_id@1.0.0", required: true },
+    goal: { typeRef: "finance.goal_id@1.0.0", required: true },
+    boostCents: { typeRef: "money.usd_cents@1.0.0", required: true },
+  },
+  nodes: [
+    {
+      id: "readiness_check",
+      kind: "call",
+      capabilityRef: "finance.goal_readiness@1.0.0",
+      dependsOn: [],
+      onError: { strategy: "fail_fast" },
+      bindings: {
+        portfolio: { from: "input.portfolio", pointer: "" },
+        goal: { from: "input.goal", pointer: "" },
+      },
+    },
+    {
+      id: "apply_boost",
+      kind: "call",
+      capabilityRef: "finance.goal.contribution_plan.apply@1.0.0",
+      dependsOn: ["readiness_check"],
+      onError: { strategy: "fail_fast" },
+      bindings: {
+        goal: { from: "input.goal", pointer: "" },
+        boostCents: { from: "input.boostCents", pointer: "" },
+      },
+    },
+  ],
+  outputs: {
+    readiness: {
+      typeRef: "finance.goal_readiness@1.0.0",
+      required: true,
+      binding: { from: "node.readiness_check.output.readiness", pointer: "" },
+    },
+    receipt: {
+      typeRef: "finance.contribution_receipt@1.0.0",
+      required: true,
+      binding: { from: "node.apply_boost.output.receipt", pointer: "" },
+    },
+  },
+  obligations: ["GR-001", "BOOST-AUTH-001"],
+  limits: {
+    maxCalls: 4,
+    maxParallel: 2,
+    timeoutMs: 8_000,
+  },
+};
+
 const UCC_SFIELD_CONFIG: ConfigDocument = {
   version: 1,
   models: {},
@@ -88,11 +153,42 @@ const UCC_SFIELD_CONFIG: ConfigDocument = {
   agents: {},
 };
 
+class JsonFileGraphRunStore implements GraphRunStore {
+  private cache = new Map<string, GraphRunRecord>();
+
+  constructor(private readonly filePath: string) {
+    if (existsSync(filePath)) {
+      try {
+        const raw = JSON.parse(readFileSync(filePath, "utf8")) as GraphRunRecord[];
+        if (Array.isArray(raw)) {
+          for (const rec of raw) {
+            if (rec && typeof rec.runId === "string") this.cache.set(rec.runId, rec);
+          }
+        }
+      } catch {
+        // Start clean if persisted file is malformed
+      }
+    }
+  }
+
+  loadAll(): GraphRunRecord[] {
+    return [...this.cache.values()];
+  }
+
+  save(record: GraphRunRecord): void {
+    this.cache.set(record.runId, record);
+    mkdirSync(dirname(this.filePath), { recursive: true });
+    writeFileSync(this.filePath, JSON.stringify([...this.cache.values()].slice(-200), null, 2), "utf8");
+  }
+}
+
 export interface UccRunSummary {
   runId: string;
   ref: string;
-  status: "completed" | "interrupted" | "failed";
+  status: GraphRunStatus;
   outputs?: Record<string, unknown>;
+  interrupt?: { nodeId: string; checkpointId: string; reason: string; payload?: Record<string, unknown> };
+  reconciliation?: { nodeId: string; checkpointId: string; toolRef: string; callId?: string; reason: string };
   error?: string;
   lockDigest: string;
   allowedTools: string[];
@@ -106,16 +202,69 @@ export interface UccRunSummary {
     status: string;
     preset: string;
     durationMs: number;
-    toolCalls: Array<{ toolRef: string; status: string; durationMs: number }>;
+    toolCalls: Array<{
+      toolRef: string;
+      status: string;
+      effect?: string;
+      effectOutcome?: string;
+      durationMs: number;
+    }>;
   }>;
+}
+
+interface PersistedCompositeRecord {
+  ir: CompositionIR;
+  evidence: EvidenceRecord[];
 }
 
 export class UccRuntime {
   readonly types = new SemanticTypeRegistry();
   readonly catalog = new UccCatalog();
   private readonly lowered = new Map<string, LoweredSfieldGraph>();
+  private readonly evidenceByRef = new Map<string, EvidenceRecord[]>();
+  private readonly compositesPath?: string;
 
-  constructor(readonly sf: SField) {}
+  constructor(readonly sf: SField, dataDir?: string) {
+    if (dataDir) {
+      this.compositesPath = join(dataDir, "ucc-composites.json");
+    }
+  }
+
+  private persistComposites(): void {
+    if (!this.compositesPath) return;
+    const records: PersistedCompositeRecord[] = [];
+    for (const entry of this.catalog.list()) {
+      if (entry.manifest.kind === "composite" && entry.compiled) {
+        records.push({
+          ir: entry.compiled.ir,
+          evidence: this.evidenceByRef.get(entry.ref) ?? [],
+        });
+      }
+    }
+    mkdirSync(dirname(this.compositesPath), { recursive: true });
+    writeFileSync(this.compositesPath, JSON.stringify(records, null, 2), "utf8");
+  }
+
+  restorePersistedComposites(): void {
+    if (!this.compositesPath || !existsSync(this.compositesPath)) return;
+    try {
+      const raw = JSON.parse(readFileSync(this.compositesPath, "utf8")) as PersistedCompositeRecord[];
+      if (!Array.isArray(raw)) return;
+      for (const item of raw) {
+        if (!item?.ir) continue;
+        const ref = `${item.ir.id}@${item.ir.version}`;
+        if (this.catalog.get(ref)) continue;
+        const compiled = this.compileDraft(item.ir);
+        if (compiled.ok) {
+          this.catalog.publishComposite(compiled);
+          this.registerLowered(compiled);
+          if (Array.isArray(item.evidence)) this.evidenceByRef.set(ref, item.evidence);
+        }
+      }
+    } catch {
+      // Ignore corrupt persisted cache
+    }
+  }
 
   registerLowered(compiled: CompiledComposition): LoweredSfieldGraph {
     const low = lowerToSfieldGraph(compiled);
@@ -128,11 +277,40 @@ export class UccRuntime {
     return compileComposition(ir, this.catalog, this.types);
   }
 
-  publishDraft(ir: CompositionIR) {
+  verifyCandidate(ir: CompositionIR, evidence: EvidenceRecord[], hardSecurityObligations: readonly string[] = []) {
+    const compiled = this.compileDraft(ir);
+    if (!compiled.ok) {
+      return { ok: false as const, stage: "compile" as const, compilation: compiled };
+    }
+    const gate = evaluatePublicationGate(compiled, evidence, hardSecurityObligations);
+    return { ok: gate.allowed, stage: "verify" as const, compilation: compiled, gate };
+  }
+
+  publishVerified(
+    ir: CompositionIR,
+    evidence: EvidenceRecord[],
+    hardSecurityObligations: readonly string[] = [],
+  ): { ok: true; compiled: CompiledComposition; gate: PublicationGateResult } | { ok: false; stage: "compile" | "verify"; diagnostics: unknown[]; gate?: PublicationGateResult } {
+    const check = this.verifyCandidate(ir, evidence, hardSecurityObligations);
+    if (check.stage === "compile") {
+      return { ok: false, stage: "compile", diagnostics: check.compilation.diagnostics };
+    }
+    if (!check.gate.allowed) {
+      return { ok: false, stage: "verify", diagnostics: check.gate.diagnostics, gate: check.gate };
+    }
+    this.catalog.publishComposite(check.compilation);
+    this.registerLowered(check.compilation);
+    this.evidenceByRef.set(check.compilation.ref, evidence);
+    this.persistComposites();
+    return { ok: true, compiled: check.compilation, gate: check.gate };
+  }
+
+  publishDraft(ir: CompositionIR, options?: { persist?: boolean }) {
     const res = this.compileDraft(ir);
     if (!res.ok) return res;
     this.catalog.publishComposite(res);
     this.registerLowered(res);
+    if (options?.persist !== false) this.persistComposites();
     return res;
   }
 
@@ -159,8 +337,56 @@ export class UccRuntime {
         inputs: e.manifest.ports.inputs,
         outputs: e.manifest.ports.outputs,
         lock: e.compiled?.lock,
+        evidenceCount: (this.evidenceByRef.get(e.ref) ?? []).length,
       })),
     };
+  }
+
+  private summarizeRun(run: GraphRunRecord<Record<string, unknown>>, ref: string, lockDigest: string, allowedTools: string[]): UccRunSummary {
+    const state = run.state as { outputs?: Record<string, unknown>; degradedNodes?: string[] };
+    return {
+      runId: run.runId,
+      ref,
+      status: run.status,
+      ...(state.outputs ? { outputs: state.outputs } : {}),
+      ...(run.interrupt ? { interrupt: run.interrupt } : {}),
+      ...(run.reconciliation ? { reconciliation: run.reconciliation } : {}),
+      ...(run.error ? { error: run.error } : {}),
+      lockDigest,
+      allowedTools,
+      toolCallsUsed: run.toolCallsUsed ?? 0,
+      llmCalls: 0,
+      totalDurationMs: run.totalDurationMs,
+      degradedNodes: state.degradedNodes ?? [],
+      checkpoints: run.checkpoints.map((cp) => ({
+        checkpointId: cp.checkpointId,
+        nodeId: cp.nodeId,
+        status: cp.status,
+        preset: cp.preset,
+        durationMs: cp.durationMs,
+        toolCalls: cp.toolCalls.map((tc) => ({
+          toolRef: tc.toolRef,
+          status: tc.status,
+          ...(tc.effect ? { effect: tc.effect } : {}),
+          ...(tc.effectOutcome ? { effectOutcome: tc.effectOutcome } : {}),
+          durationMs: tc.durationMs,
+        })),
+      })),
+    };
+  }
+
+  getRun(runId: string): UccRunSummary | undefined {
+    const rec = this.sf.graphs.getRun(runId);
+    if (!rec) return undefined;
+    const capId = rec.graphId.replace(/^ucc:/, "");
+    const ref = `${capId}@${rec.graphVersion}`;
+    const entry = this.catalog.get(ref);
+    return this.summarizeRun(
+      rec,
+      ref,
+      entry?.compiled?.lock.canonicalDigest ?? "",
+      [...(rec.allowedTools ?? entry?.compiled?.lock.allowedTools ?? [])],
+    );
   }
 
   async runComposite(
@@ -184,35 +410,43 @@ export class UccRuntime {
         nodeOutputs: {},
       },
     });
-    return {
-      runId: run.runId,
+    return this.summarizeRun(
+      run as unknown as GraphRunRecord<Record<string, unknown>>,
       ref,
-      status: run.status,
-      ...(run.state.outputs ? { outputs: run.state.outputs } : {}),
-      ...(run.error ? { error: run.error } : {}),
-      lockDigest: entry.compiled.lock.canonicalDigest,
-      allowedTools: low.allowedTools,
-      toolCallsUsed: run.toolCallsUsed ?? 0,
-      llmCalls: 0,
-      totalDurationMs: run.totalDurationMs,
-      degradedNodes: run.state.degradedNodes ?? [],
-      checkpoints: run.checkpoints.map((cp) => ({
-        checkpointId: cp.checkpointId,
-        nodeId: cp.nodeId,
-        status: cp.status,
-        preset: cp.preset,
-        durationMs: cp.durationMs,
-        toolCalls: cp.toolCalls.map((tc) => ({
-          toolRef: tc.toolRef,
-          status: tc.status,
-          durationMs: tc.durationMs,
-        })),
-      })),
-    };
+      entry.compiled.lock.canonicalDigest,
+      low.allowedTools,
+    );
+  }
+
+  async resumeRun(
+    runId: string,
+    resumeValue: { approved: boolean; approvedBy?: string; payloadDigest?: string; reason?: string },
+    principal: Principal,
+  ): Promise<UccRunSummary> {
+    const existing = this.sf.graphs.getRun(runId);
+    if (!existing) throw new Error(`Unknown UCC run "${runId}"`);
+    const capId = existing.graphId.replace(/^ucc:/, "");
+    const ref = `${capId}@${existing.graphVersion}`;
+    const entry = this.catalog.get(ref);
+    if (entry?.compiled && !this.lowered.has(ref)) {
+      this.registerLowered(entry.compiled);
+    }
+    const resumed = await this.sf.graphs.resume({
+      runId,
+      principal,
+      resumeValue,
+    });
+    return this.summarizeRun(
+      resumed as unknown as GraphRunRecord<Record<string, unknown>>,
+      ref,
+      entry?.compiled?.lock.canonicalDigest ?? "",
+      [...(resumed.allowedTools ?? entry?.compiled?.lock.allowedTools ?? [])],
+    );
   }
 }
 
 export async function createUccRuntime(options?: {
+  dataDir?: string;
   portfolios?: PortfolioSnapshotProvider;
   goals?: GoalProgressProvider;
 }): Promise<UccRuntime> {
@@ -229,6 +463,9 @@ export async function createUccRuntime(options?: {
     persistence,
     artifacts,
     memory,
+    limits: {
+      grants: { autonomousWrites: true },
+    },
     authorizer: {
       async authorize({ principal, action, effect, resource, argumentsDigest, runId }) {
         const hasRunnerRole = principal.roles.includes("ucc-runner") || principal.roles.includes("operator");
@@ -257,6 +494,11 @@ export async function createUccRuntime(options?: {
       },
     },
   });
+
+  // G1: Attach durable file-backed GraphRunStore when dataDir is provided
+  if (options?.dataDir) {
+    sf.graphs.setStore(new JsonFileGraphRunStore(join(options.dataDir, "ucc-graph-runs.json")));
+  }
 
   // Register real governed sfield tools backing the UCC vertical slice
   sf.registerTool({
@@ -411,7 +653,56 @@ export async function createUccRuntime(options?: {
     },
   });
 
-  const ucc = new UccRuntime(sf);
+  // Governed Write Tool (P3): resource-bound, deduplicated monthly contribution boost
+  const committedPlans = new Map<string, { receiptId: string; mid: string; boostCents: number; appliedAt: string }>();
+  sf.registerTool({
+    id: "goal.contribution_plan.apply",
+    version: "1.0.0",
+    description: "Apply an approved monthly contribution boost to a customer's savings goal (governed write).",
+    inputs: {
+      type: "object",
+      additionalProperties: false,
+      required: ["mid", "boostCents"],
+      properties: {
+        mid: { type: "string" },
+        boostCents: { type: "integer", minimum: 100 },
+      },
+    },
+    outputs: {
+      type: "object",
+      additionalProperties: false,
+      required: ["receiptId", "mid", "boostCents", "currency", "status", "appliedAt"],
+      properties: {
+        receiptId: { type: "string" },
+        mid: { type: "string" },
+        boostCents: { type: "integer" },
+        currency: { type: "string" },
+        status: { type: "string" },
+        appliedAt: { type: "string" },
+      },
+    },
+    policy: { effect: "write", action: "goal.contribution.write", classification: "confidential" },
+    resource: { type: "goal", id: { ref: "inputs.mid" } },
+    handler: async (inputs: JsonObject, ctx) => {
+      const mid = String(inputs.mid ?? "");
+      const boostCents = Number(inputs.boostCents ?? 0);
+      const dedupeKey = `${ctx.runId}:${mid}:${boostCents}`;
+      const existing = committedPlans.get(dedupeKey);
+      if (existing) {
+        return { ...existing, currency: "USD", status: "applied" };
+      }
+      const receipt = {
+        receiptId: `rcpt_${ctx.callId.slice(0, 12)}`,
+        mid,
+        boostCents,
+        appliedAt: new Date().toISOString(),
+      };
+      committedPlans.set(dedupeKey, receipt);
+      return { ...receipt, currency: "USD", status: "applied" };
+    },
+  });
+
+  const ucc = new UccRuntime(sf, options?.dataDir);
 
   // Register canonical semantic types (smass-aligned LEGO connectors)
   ucc.types.register({
@@ -431,6 +722,17 @@ export async function createUccRuntime(options?: {
     jsonSchema: { type: "string" },
     identityNamespace: "finance.goal",
     classification: "internal",
+    compatibleFrom: [],
+    adapters: [],
+  });
+  ucc.types.register({
+    id: "money.usd_cents",
+    version: "1.0.0",
+    description: "Monetary amount in USD cents",
+    jsonSchema: { type: "integer" },
+    currency: "USD",
+    unit: "cents",
+    classification: "confidential",
     compatibleFrom: [],
     adapters: [],
   });
@@ -492,6 +794,28 @@ export async function createUccRuntime(options?: {
         totalPortfolioCents: { type: "integer" },
         cashCoveragePct: { type: "number" },
         status: { type: "string" },
+      },
+    },
+    currency: "USD",
+    unit: "cents",
+    classification: "confidential",
+    compatibleFrom: [],
+    adapters: [],
+  });
+  ucc.types.register({
+    id: "finance.contribution_receipt",
+    version: "1.0.0",
+    description: "Committed receipt for an approved savings contribution plan boost",
+    jsonSchema: {
+      type: "object",
+      required: ["receiptId", "mid", "boostCents", "currency", "status"],
+      properties: {
+        receiptId: { type: "string" },
+        mid: { type: "string" },
+        boostCents: { type: "integer" },
+        currency: { type: "string" },
+        status: { type: "string" },
+        appliedAt: { type: "string" },
       },
     },
     currency: "USD",
@@ -608,11 +932,58 @@ export async function createUccRuntime(options?: {
     ],
   });
 
-  // Compile & publish the P1-P2 Vertical Slice composite (`finance.goal_readiness@1.0.0`)
-  const compiled = ucc.publishDraft(GOAL_READINESS_COMPOSITE_IR);
-  if (!compiled.ok) {
-    throw new Error(`Failed to compile built-in UCC vertical slice: ${compiled.diagnostics.map((d) => d.message).join("; ")}`);
+  ucc.catalog.registerOperation({
+    schemaVersion: "ucc/1",
+    id: "finance.goal.contribution_plan.apply",
+    version: "1.0.0",
+    kind: "operation",
+    title: "Apply Goal Contribution Boost",
+    description: "Approval-gated write operation applying a monthly contribution boost in USD cents.",
+    owner: "finance-platform",
+    visibility: "tenant",
+    semanticTags: ["finance", "goal", "write", "approval"],
+    effect: "write",
+    ports: {
+      inputs: {
+        goal: { typeRef: "finance.goal_id@1.0.0", required: true },
+        boostCents: { typeRef: "money.usd_cents@1.0.0", required: true },
+      },
+      outputs: {
+        receipt: { typeRef: "finance.contribution_receipt@1.0.0", required: true },
+      },
+    },
+    behavior: {
+      deterministic: false,
+      idempotency: "idempotent",
+      consistency: "strong",
+      errors: ["APPROVAL_DENIED", "ACCESS_DENIED"],
+    },
+    implementation: {
+      kind: "sfield_tool",
+      ref: "goal.contribution_plan.apply@1.0.0",
+      inputMap: {
+        mid: { from: "input.goal", pointer: "" },
+        boostCents: { from: "input.boostCents", pointer: "" },
+      },
+      outputMap: { receipt: { from: "result", pointer: "" } },
+    },
+    obligations: [
+      { id: "BOOST-AUTH-001", statement: "Write requires explicit payload-bound operator approval before execution.", verification: ["authorization", "integration"], hardSecurity: true },
+    ],
+  });
+
+  // Compile & publish built-in read + write composites (without overwriting user-persisted composites on disk)
+  const readCompiled = ucc.publishDraft(GOAL_READINESS_COMPOSITE_IR, { persist: false });
+  if (!readCompiled.ok) {
+    throw new Error(`Failed to compile built-in UCC read vertical slice: ${readCompiled.diagnostics.map((d) => d.message).join("; ")}`);
   }
+  const writeCompiled = ucc.publishDraft(GOAL_BOOST_WRITE_COMPOSITE_IR, { persist: false });
+  if (!writeCompiled.ok) {
+    throw new Error(`Failed to compile built-in UCC write vertical slice: ${writeCompiled.diagnostics.map((d) => d.message).join("; ")}`);
+  }
+
+  // Restore any user-published composites from disk
+  ucc.restorePersistedComposites();
 
   return ucc;
 }

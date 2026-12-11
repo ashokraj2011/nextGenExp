@@ -232,7 +232,8 @@ export type UccDiagnosticCode =
   | "UCC_UNSAFE_EFFECT"
   | "UCC_SILENT_WRITE_FALLBACK"
   | "UCC_NON_INVOCABLE_CAPABILITY"
-  | "UCC_LIMIT_EXCEEDED";
+  | "UCC_LIMIT_EXCEEDED"
+  | "UCC_STALE_EVIDENCE";
 
 export interface UccDiagnostic {
   code: UccDiagnosticCode;

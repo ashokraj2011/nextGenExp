@@ -204,6 +204,8 @@ export {
   type GraphDefinition,
   type GraphCheckpoint,
   type GraphRunRecord,
+  type GraphRunStatus,
+  type GraphRunStore,
   type GraphExecutionHost,
 } from "./graph/state-graph.js";
 export {
