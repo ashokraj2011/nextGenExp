@@ -77,6 +77,7 @@ export const ADMIN_HUBS: readonly AdminHub[] = [
     Icon: Workflow,
     tabs: [
       { id: "workflows", label: "Workflow Studio", path: adminPaths.workflows, Icon: Workflow, keywords: "workflow copilot grammar pipeline nodes steps" },
+      { id: "ucc", label: "UCC Studio", path: adminPaths.ucc, Icon: Blocks, keywords: "ucc universal capability composition lego packs cir myelination sflow" },
       { id: "agents", label: "Saved @Agents", path: adminPaths.agents, Icon: AtSign, keywords: "mention agent persona specialist routing" },
       { id: "triggers", label: "Triggers & Schedules", path: adminPaths.triggers, Icon: Radio, keywords: "cron proactive events webhooks schedules" },
     ],

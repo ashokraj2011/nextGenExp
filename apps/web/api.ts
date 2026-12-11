@@ -1103,4 +1103,22 @@ export const api = {
       durationMs: number;
       view: WorkflowsAdminView;
     }>("/api/admin/workflow-pipeline-run", input),
+  uccCatalog: () =>
+    request<ReturnType<import("../server/ucc-runtime").UccRuntime["catalogView"]>>("/api/ucc/catalog"),
+  uccApplications: () =>
+    request<ReturnType<import("../server/ucc-runtime").UccRuntime["applicationsView"]>>("/api/ucc/applications"),
+  uccInvokeEntrypoint: (packId: string, entrypointId: string, inputs: Record<string, unknown>) =>
+    request<Awaited<ReturnType<import("../server/ucc-runtime").UccRuntime["invokeEntrypoint"]>>>(
+      `/api/ucc/applications/${encodeURIComponent(packId)}/entrypoints/${encodeURIComponent(entrypointId)}`,
+      { inputs },
+    ),
+  uccResumeRun: (runId: string, decision: { approved: boolean; payloadDigest?: string; reason?: string }) =>
+    request<import("../server/ucc-runtime").UccRunSummary>(
+      `/api/ucc/runs/${encodeURIComponent(runId)}/resume`,
+      decision,
+    ),
+  uccPlanIntent: (intent: string, opts?: { maxEffect?: "read" | "write" | "destructive"; domainHint?: string }) =>
+    request<import("../../packages/composition").IntentPlanResult>("/api/ucc/plan", { intent, ...opts }),
+  uccMyelination: () =>
+    request<ReturnType<import("../server/ucc-runtime").UccRuntime["myelinationView"]>>("/api/ucc/myelination"),
 };

@@ -30,6 +30,7 @@ const DeveloperDocs = lazy(() => import("./developer-docs").then(({ DeveloperDoc
 const GatewayAdmin = lazy(() => import("./gateway-admin").then(({ GatewayAdmin }) => ({ default: GatewayAdmin })));
 const SenergyStudio = lazy(() => import("./senergy-studio").then(({ SenergyStudio }) => ({ default: SenergyStudio })));
 const SevolveStudio = lazy(() => import("./sevolve-studio").then(({ SevolveStudio }) => ({ default: SevolveStudio })));
+const UccStudio = lazy(() => import("./ucc-studio").then(({ UccStudio }) => ({ default: UccStudio })));
 const Diagnostics = lazy(() => import("./admin-diagnostics").then(({ AdminDiagnostics }) => ({ default: AdminDiagnostics })));
 
 function readSidebarCollapsed(): boolean {
@@ -165,6 +166,7 @@ export function AdminWorkspace() {
           {path === adminPaths.gateway && <GatewayAdmin />}
           {path === adminPaths.senergy && <SenergyStudio />}
           {path === adminPaths.sevolve && <SevolveStudio />}
+          {path === adminPaths.ucc && <UccStudio />}
           {(path === adminPaths.logs || path === adminPaths.inspector) && <Diagnostics view={path === adminPaths.logs ? "logs" : "inspector"} selectThread={setThread} />}
         </Suspense>
       </div>

@@ -11,7 +11,12 @@ import { handleAdminStudioRoutes, isExperienceRegistryEndpoint } from "./routes/
 import { estimateTokensFromText, SenergyEngine } from "../../packages/senergy";
 import { SevolveEngine } from "../../packages/sevolve";
 import { createUccRuntime, type UccRuntime } from "./ucc-runtime";
-import { applicationPackSchema, compositionIrSchema, evidenceRecordSchema } from "../../packages/composition";
+import {
+  applicationPackSchema,
+  capabilityCandidateSchema,
+  compositionIrSchema,
+  evidenceRecordSchema,
+} from "../../packages/composition";
 import { handleCollaborationAndProtocolRoutes } from "./routes/collaboration";
 import { handleDomainsOpsSalesRoutes } from "./routes/domains-ops-sales";
 import { handleIntegrationsAndPznRoutes } from "./routes/integrations-pzn";
@@ -1022,6 +1027,41 @@ export async function startApp(options: Options) {
     if (pathname === "/api/ucc/catalog" && req.method === "GET") {
       const ucc = await getUccRuntime();
       return json(res, ucc.catalogView());
+    }
+    if (pathname === "/api/ucc/plan" && req.method === "POST") {
+      const data = await body(req, z.object({
+        intent: z.string().min(3).max(400),
+        maxEffect: z.enum(["read", "write", "destructive"]).optional(),
+        domainHint: z.string().max(40).optional(),
+      }), 16 * 1024);
+      const ucc = await getUccRuntime();
+      return json(res, ucc.planIntent(data.intent, { maxEffect: data.maxEffect, domainHint: data.domainHint }));
+    }
+    if (pathname === "/api/ucc/factory/gaps" && req.method === "GET") {
+      const ucc = await getUccRuntime();
+      return json(res, { gaps: ucc.listGaps() });
+    }
+    if (pathname === "/api/ucc/factory/import" && req.method === "POST") {
+      requireOperator();
+      const data = await body(req, capabilityCandidateSchema, 64 * 1024);
+      const ucc = await getUccRuntime();
+      const resImport = ucc.importManufacturedCandidate(data);
+      return json(res, resImport, resImport.ok ? 200 : 422);
+    }
+    if (pathname === "/api/ucc/myelination" && req.method === "GET") {
+      const ucc = await getUccRuntime();
+      return json(res, ucc.myelinationView());
+    }
+    if (pathname === "/api/ucc/myelination/promote" && req.method === "POST") {
+      requireOperator();
+      const data = await body(req, z.object({
+        candidateId: z.string().min(1),
+        evidence: z.array(evidenceRecordSchema).default([]),
+        hardSecurityObligations: z.array(z.string()).default([]),
+      }), 32 * 1024);
+      const ucc = await getUccRuntime();
+      const resPromote = ucc.promoteMyelinationCandidate(data.candidateId, data.evidence, data.hardSecurityObligations);
+      return json(res, resPromote, resPromote.ok ? 200 : 422);
     }
     if (pathname === "/api/ucc/applications" && req.method === "GET") {
       const ucc = await getUccRuntime();

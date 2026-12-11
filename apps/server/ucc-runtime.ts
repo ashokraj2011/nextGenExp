@@ -18,9 +18,15 @@ import {
   compileComposition,
   evaluatePublicationGate,
   lowerToSfieldGraph,
+  planFromIntent,
   SemanticTypeRegistry,
+  SevolveMyelinationEngine,
   UccCatalog,
+  verifyAndImportCandidate,
   type ApplicationPack,
+  type CapabilityCandidate,
+  type CapabilityEffect,
+  type CapabilityGapRequest,
   type CompiledComposition,
   type CompositionIR,
   type EvidenceRecord,
@@ -224,6 +230,8 @@ export class UccRuntime {
   readonly types = new SemanticTypeRegistry();
   readonly catalog = new UccCatalog();
   readonly packs = new ApplicationPackRegistry();
+  readonly myelination = new SevolveMyelinationEngine();
+  private readonly gaps = new Map<string, CapabilityGapRequest>();
   private readonly lowered = new Map<string, LoweredSfieldGraph>();
   private readonly evidenceByRef = new Map<string, EvidenceRecord[]>();
   private readonly compositesPath?: string;
@@ -234,6 +242,54 @@ export class UccRuntime {
       this.compositesPath = join(dataDir, "ucc-composites.json");
       this.packsPath = join(dataDir, "ucc-applications.json");
     }
+  }
+
+  planIntent(intent: string, options?: { maxEffect?: CapabilityEffect; domainHint?: string }) {
+    const res = planFromIntent(intent, this.catalog, this.types, options);
+    for (const gap of res.gaps) {
+      this.gaps.set(gap.gapId, gap);
+    }
+    return res;
+  }
+
+  listGaps(): CapabilityGapRequest[] {
+    return [...this.gaps.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  importManufacturedCandidate(candidate: CapabilityCandidate) {
+    const res = verifyAndImportCandidate(candidate, this.catalog, this.types);
+    if (res.ok && candidate.gapId && this.gaps.has(candidate.gapId)) {
+      const g = this.gaps.get(candidate.gapId)!;
+      this.gaps.set(candidate.gapId, { ...g, status: "verified" });
+    }
+    return res;
+  }
+
+  myelinationView() {
+    return {
+      observedChains: this.myelination.listObservedChains(),
+      candidates: this.myelination.listCandidates(),
+    };
+  }
+
+  promoteMyelinationCandidate(
+    candidateId: string,
+    evidence: EvidenceRecord[],
+    hardSecurityObligations: readonly string[] = [],
+  ) {
+    const res = this.myelination.promoteCandidate(
+      candidateId,
+      evidence,
+      this.catalog,
+      this.types,
+      hardSecurityObligations,
+    );
+    if (res.ok) {
+      this.registerLowered(res.compiled);
+      this.evidenceByRef.set(res.compiled.ref, evidence);
+      this.persistComposites();
+    }
+    return res;
   }
 
   private persistPacks(): void {
@@ -469,12 +525,26 @@ export class UccRuntime {
         nodeOutputs: {},
       },
     });
-    return this.summarizeRun(
+    const summary = this.summarizeRun(
       run as unknown as GraphRunRecord<Record<string, unknown>>,
       ref,
       entry.compiled.lock.canonicalDigest,
       low.allowedTools,
     );
+    // Feed real completed runs into sevolve myelination telemetry (P6)
+    if (summary.status === "completed" || summary.status === "failed") {
+      this.myelination.recordObservation({
+        traceId: summary.runId,
+        capabilityChain: entry.compiled.expandedSteps.filter((s) => s.kind === "call").map((s) => s.capabilityRef),
+        succeeded: summary.status === "completed",
+        humanAccepted: summary.status === "completed",
+        sfieldViolations: summary.status === "failed" ? 1 : 0,
+        tokensUsed: 0,
+        latencyMs: summary.totalDurationMs,
+        observedAt: new Date().toISOString(),
+      });
+    }
+    return summary;
   }
 
   async resumeRun(
@@ -495,12 +565,25 @@ export class UccRuntime {
       principal,
       resumeValue,
     });
-    return this.summarizeRun(
+    const summary = this.summarizeRun(
       resumed as unknown as GraphRunRecord<Record<string, unknown>>,
       ref,
       entry?.compiled?.lock.canonicalDigest ?? "",
       [...(resumed.allowedTools ?? entry?.compiled?.lock.allowedTools ?? [])],
     );
+    if (entry?.compiled && (summary.status === "completed" || summary.status === "failed")) {
+      this.myelination.recordObservation({
+        traceId: summary.runId,
+        capabilityChain: entry.compiled.expandedSteps.filter((s) => s.kind === "call").map((s) => s.capabilityRef),
+        succeeded: summary.status === "completed",
+        humanAccepted: summary.status === "completed",
+        sfieldViolations: summary.status === "failed" ? 1 : 0,
+        tokensUsed: 0,
+        latencyMs: summary.totalDurationMs,
+        observedAt: new Date().toISOString(),
+      });
+    }
+    return summary;
   }
 }
 
